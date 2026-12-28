@@ -91,12 +91,20 @@ line 4: unknown place desert
 ```
 
 `tessera run p.tes --text < in.txt` gives the input text to `main` and prints exactly the text it returns; it adds no newline.
-`tessera build p.tes -o report` makes a command of it. Start it like any other, `./report a.csv`: all words behind its name belong to it.
-In `tessera run p.tes -- a.csv` those behind `--` do.
+`tessera build p.tes -o report` makes a command of it that does the same: `./report < in.txt`.
+
+A program that uses `args` gets all words behind its name, as in `./scores a.csv`, or those behind `--` in
+`tessera run scores.tes -- a.csv`. Every other program refuses them.
+
+Only a `main(String) → String` takes plain text. A command whose `main` has any other parameters reads them from stdin as a JSON list:
+`./add < in.json`, with `[2, 3]` in the file. It refuses empty input. Since stdin holds the arguments, `tessera build` refuses a
+`main` that has parameters and also uses `stdin`.
+`TESSERA_JSON=1 ./add < in.json` prints the result, or the error, as JSON.
 
 **A program can do what the `uses` of its `main` says, and nothing else.** Nobody has to allow it at the start, and nobody can add to it.
 Only the text that `main` takes and returns, its error and `debug` need no word there. To hold
-it to certain files or servers, start it in a sandbox such as playpen.
+it to certain files or servers, start it in a sandbox such as playpen. A file name that comes from a user, a file or the network
+can lead anywhere, so check it before you use it.
 
 To check a program, run the examples you were given, add short cases with outputs worked out from the request, write three to
 six properties and run one large input. Read the request once more, sentence by sentence, against the program. Then you are done.
@@ -524,7 +532,7 @@ matches(word: String, file: String) → Result (Array String) process.Error
 - `process.show(program, args)` lets the program use the terminal itself, and gives a `Result Unit process.Error`.
 - No shell reads the arguments. But a text from a user that starts with `-` is still an option: write `"--"` in front of it.
 - The program sees `PATH`, `HOME`, the language settings, and the variables that your program reads with `env.get`; never one that is read
-  with `env.secret`. If it fails, the error names those that were held back.
+  with `env.secret`, and never `TESSERA_JSON`. If it fails, the error names those that were held back.
 
 ## Using a package
 

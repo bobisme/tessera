@@ -135,8 +135,9 @@ Only tidied, both forms work: `use std.fs as fs` becomes `use std.fs`.
 | Numbers past 64 bits in `run` | the program stops, until there is `BigInt` (section 5) | `bn-2ejx2` | hand |
 | `run --json` prints the result in Tessera notation; arguments: `{"some": 5}`, `{"ok": 5}`, no cases of one's own | one JSON form for each type, in and out: `5`, `{"Ok": 5}`; extra fields are ignored | `bn-12vip` | hand |
 | About 44 commands, none marked | `run`, `build`, `check`, `test`, `fmt` and `migrate` are promised, with exit codes and `--json`; the others are experimental | `bn-3lbhj` | - |
-| `./tool --args --stdout --fs-root=. --read=a.csv -- a.csv`; `tessera run` with the same flags | `./tool a.csv`, `tessera run tool.tes -- a.csv`: what `main` uses is what it may do; no flags for it | `bn-2lr1w` | hand |
-| A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it; after `uses`. What becomes of `[grants]` is open | `bn-x8x8z` | hand |
+| `./tool --args --stdout --fs-root=. --read=a.csv -- a.csv`; `tessera run` with the same flags | `./tool a.csv`, `tessera run tool.tes -- a.csv`: what `main` uses is what it may do; no flags for it. File names count from the working folder, no longer from `--fs-root`. A program that does not use `args` refuses words; until the release, one that does refuses `--args`. Both end with exit code 1 | `bn-2lr1w` | hand |
+| `./sum in.json`, `./sum` with bare numbers on stdin, `--json`, `--dims` and `--max-memory` for a built program | `./sum < in.json` with a JSON list, `TESSERA_JSON=1`; the last two only with `tessera run`. A `main(String) → String` reads and writes plain text | `bn-2lr1w` | hand |
+| A package may do what the whole program may do | nothing, unless `tessera.permissions.toml` allows it. `[grants]` in `tessera.toml` is refused, with what to write instead | `bn-x8x8z` | hand |
 | An imported name that is also built in is refused | the imported one counts, as do types and cases of one's own, so that new built-in names break nothing | `bn-1nd9d` | - |
 
 Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step, 9223372036854775807, x)` becomes a
