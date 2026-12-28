@@ -15,6 +15,9 @@ use std::{
     },
 };
 
+#[path = "claims.rs"]
+mod claims;
+
 const HEAP_CHECK: &str = "/usr/lib/libc_malloc_debug.so";
 
 pub struct Tools {
@@ -182,6 +185,8 @@ pub struct Report {
     pub differences: Vec<Difference>,
     /// Where the two evaluators of `run` differ.
     pub twins: Vec<Difference>,
+    /// Runs of functions that `check` says always fail.
+    pub claimed: usize,
     /// Where an older version has another verdict or type.
     pub verdicts: Vec<String>,
 }
@@ -194,6 +199,7 @@ impl Report {
     pub fn add(&mut self, other: Self) {
         self.functions += other.functions;
         self.values += other.values;
+        self.claimed += other.claimed;
         let all = [
             (&mut self.refused, other.refused),
             (&mut self.unbuilt, other.unbuilt),
@@ -261,6 +267,12 @@ impl Report {
             &self.arrays,
             20,
         );
+        writeln!(
+            out,
+            "runs that check calls certain to fail: {}",
+            self.claimed
+        )
+        .unwrap();
         for (bone, n) in &self.known {
             writeln!(out, "known difference, {n} times: {bone}").unwrap();
         }
@@ -594,6 +606,7 @@ impl Tools {
         let cases: Vec<_> = (0..both.tests.len())
             .flat_map(|test| (0..inputs.len()).map(move |input| (test, input)))
             .collect();
+        let claims = claims::Claims::of(self, &source);
         let next = AtomicUsize::new(0);
         let outcomes = Mutex::new(vec![]);
         std::thread::scope(|scope| {
@@ -663,6 +676,12 @@ impl Tools {
                 let [value, all] = report.reached.entry(name).or_default();
                 *all += 1;
                 *value += usize::from(run.status == Some(0));
+            }
+            if claims.holds(&both, test) {
+                report.claimed += 1;
+                if run.status == Some(0) {
+                    report.verdicts.push(claims.broken(seed, &both, test, &run));
+                }
             }
             if run.status == Some(0) {
                 report.values += 1;

@@ -293,7 +293,7 @@ impl Plan {
         slot
     }
 
-    fn definition(&self, slot: usize) -> Option<&Step> {
+    pub(super) fn definition(&self, slot: usize) -> Option<&Step> {
         self.steps.get(slot.checked_sub(1)?)
     }
 

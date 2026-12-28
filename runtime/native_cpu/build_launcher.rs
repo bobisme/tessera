@@ -1,6 +1,7 @@
 //! Distribution-time build shared by the package builder and launcher tests.
 use std::{
     env,
+    ffi::OsString,
     path::{Path, PathBuf},
     process::Command,
 };
@@ -136,7 +137,7 @@ pub(crate) const LAUNCHERS: &[Launcher] = &[
     },
 ];
 
-pub(crate) fn cargo() -> std::ffi::OsString {
+pub(crate) fn cargo() -> OsString {
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into())
 }
 
@@ -144,6 +145,63 @@ pub(crate) fn cargo() -> std::ffi::OsString {
 #[allow(dead_code)]
 pub(crate) fn shared() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("target/test-launcher")
+}
+
+/// Flags that give the folders of this machine other names. A panic names its
+/// source file, so without them a launcher, and each program built with it, shows
+/// the folders and the user of the machine that built it (bn-16bf3). Crate, file
+/// and line stay. If several flags match, the last one counts.
+fn renamed(folders: &[(PathBuf, String)]) -> Vec<OsString> {
+    let flag = |(folder, name): &(PathBuf, String)| {
+        let mut flag = OsString::from("--remap-path-prefix=");
+        flag.push(folder);
+        flag.push("=");
+        flag.push(name);
+        flag
+    };
+    folders.iter().map(flag).collect()
+}
+
+/// The folders that all crates come from. They are the same in every checkout.
+fn common_folders() -> Vec<(PathBuf, String)> {
+    let mut folders = Vec::new();
+    let home = || env::var_os("HOME").map(|home| Path::new(&home).join(".cargo"));
+    if let Some(cargo) = env::var_os("CARGO_HOME").map(PathBuf::from).or_else(home) {
+        folders.push((cargo, "/cargo".into()));
+    }
+    let rustc = env::var_os("RUSTC").unwrap_or_else(|| "rustc".into());
+    let said = |args: &[&str]| {
+        let output = Command::new(&rustc).args(args).output().ok()?;
+        String::from_utf8(output.stdout).ok()
+    };
+    if let (Some(root), Some(version)) = (said(&["--print", "sysroot"]), said(&["-vV"]))
+        && let Some(commit) = version
+            .lines()
+            .find_map(|it| it.strip_prefix("commit-hash: "))
+    {
+        // The name that the parts of the library which come compiled have.
+        let library = Path::new(root.trim_end()).join("lib/rustlib/src/rust");
+        folders.push((library, format!("/rustc/{commit}")));
+    }
+    folders
+}
+
+/// Flags for the folders of this checkout. Only builds from scratch have them,
+/// for the crate of the launcher: a compiler cache has the flags in its keys, so
+/// no checkout could use what another one compiled. No path in a launcher needs
+/// them today, because Cargo names the files of the repository relative to it.
+#[allow(dead_code)]
+pub(crate) fn own_folders(source: &Path, target_dir: &Path) -> Vec<OsString> {
+    let repository = source.join("../..").canonicalize().ok();
+    let mut folders: Vec<_> = repository
+        .map(|it| (it, "/tessera".into()))
+        .into_iter()
+        .collect();
+    // It can be a folder of the repository, so it comes behind it.
+    if let Ok(target_dir) = std::path::absolute(target_dir) {
+        folders.push((target_dir, "/build".into()));
+    }
+    renamed(&folders)
 }
 
 /// The command that builds one variant of the launcher, and what it writes.
@@ -172,7 +230,10 @@ pub(crate) fn archive(
         // A launcher must not borrow an enclosing invocation's flags or wrappers.
         // One that Cargo's configuration names still counts: `build_package.rs`
         // says who may use it.
-        .env_remove("CARGO_ENCODED_RUSTFLAGS")
+        .env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            renamed(&common_folders()).join(std::ffi::OsStr::new("\x1f")),
+        )
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")
         .env_remove("RUSTC_WORKSPACE_WRAPPER");

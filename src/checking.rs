@@ -11,8 +11,8 @@ use std::{
 };
 use tessera::{
     modules::{
-        CallSites, Checked, Definition, HelperOutcome, Project, Resolved, Target, errors,
-        unchecked_helper,
+        CallSites, CertainFailure, Checked, Definition, HelperOutcome, Project, Resolved, Target,
+        errors, unchecked_helper,
     },
     simulation::native,
 };
@@ -388,6 +388,9 @@ impl Checking<'_> {
             for note in plan.notes().into_iter().filter(|_| !self.quiet) {
                 eprintln!("{}", linked.diagnostic(note.replacen(":", ": note:", 1)));
             }
+            let program = selected && def.name.text == "main";
+            let certain = plan.certain((!program).then_some(&def.name.text));
+            self.certain(source, def, certain);
             if selected && require_entry {
                 return Err(format!(
                     "{label}: sample or comparison checking requires an explicit host provider"
@@ -412,6 +415,9 @@ impl Checking<'_> {
             for note in program.scalar_notes().into_iter().filter(|_| !self.quiet) {
                 eprintln!("{}", linked.diagnostic(note.replacen(":", ": note:", 1)));
             }
+            let main = selected && def.name.text == "main";
+            let certain = program.certain(&linked, (!main).then_some(&def.name.text));
+            self.certain(source, def, certain);
             if selected && require_entry {
                 return Err(format!(
                     "{label}: sample or comparison checking is unsupported for composite graphs"
@@ -461,6 +467,21 @@ impl Checking<'_> {
             &|report| linked.original_lines(source, report),
         );
         Ok(())
+    }
+
+    /// Refuse a program that cannot end well. A failure that some run can avoid is
+    /// only a note.
+    fn certain(&mut self, source: &Path, def: &Definition, found: Vec<CertainFailure>) {
+        let mut refused = false;
+        for CertainFailure { fatal, message } in found {
+            if !fatal {
+                if !self.quiet {
+                    eprintln!("{}", message.replacen(": ", ": note: ", 1));
+                }
+            } else if !std::mem::replace(&mut refused, true) {
+                self.found(source, def, Kind::Error, message);
+            }
+        }
     }
 
     fn contracts(&mut self) {

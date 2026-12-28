@@ -116,6 +116,37 @@ fn contained_launchers_build_what_a_package_builds() {
     }
 }
 
+/// Panics name source files. With the folders of the machine in them, everybody who
+/// gets a program sees who built `tessera`, and where (bn-16bf3).
+#[cfg(feature = "native-images")]
+#[test]
+fn launchers_have_no_folder_of_the_machine_that_built_them() {
+    let packaged = packaged::Packaged::new();
+    let home = std::env::var("HOME").unwrap();
+    let cargo = std::env::var("CARGO_HOME").unwrap_or_else(|_| format!("{home}/.cargo"));
+    let has = |data: &[u8], text: &str| data.windows(text.len()).any(|at| at == text.as_bytes());
+    let mut images = 0;
+    for file in fs::read_dir(packaged.dir.path().join("runtime")).unwrap() {
+        let path = file.unwrap().path();
+        let name = path.file_name().unwrap().to_str().unwrap();
+        if !name.contains("launcher-v1") {
+            continue;
+        }
+        images += 1;
+        let data = fs::read(&path).unwrap();
+        for folder in [&*home, &*cargo, env!("CARGO_MANIFEST_DIR"), "/.rustup/"] {
+            assert!(!has(&data, folder), "{name} has {folder}");
+        }
+        // It still says which file of which crate it was. A compiler cache alone
+        // writes `/kache/.cargo/registry/src/...`, so this needs our flags.
+        assert!(has(&data, "/cargo/registry/src/"), "{name}");
+        assert!(!has(&data, "/.cargo/"), "{name}");
+        assert!(has(&data, "/src/de.rs"), "{name}");
+        assert!(has(&data, "/library/core/src/"), "{name}");
+    }
+    assert_eq!(images, 8, "an object and an image of each launcher");
+}
+
 #[cfg(feature = "native-images")]
 #[test]
 fn a_contained_runtime_refuses_what_it_does_not_have() {

@@ -59,6 +59,7 @@ impl<'a> Body<'a> {
             measured: _,
             recursive: _,
             regions: _,
+            names: _,
             // Follow from the steps, and only the interpreter reads them.
             ordering: _,
             data: _,

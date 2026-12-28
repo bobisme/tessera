@@ -965,6 +965,7 @@ fn write_plan(plan: &Plan, to: &mut Writer<'_>) {
         // them after a run that succeeds.
         closures: _,
         regions: _,
+        names: _,
         durable_names: _,
         durable_output: _,
         lints: _,
@@ -1077,6 +1078,7 @@ fn read_plan(from: &mut Reader<'_>) -> Read<Unfinished> {
         measured: None,
         closures: Default::default(),
         regions: vec![],
+        names: vec![],
         durable_names: Default::default(),
         durable_output: None,
         lints: vec![],

@@ -44,7 +44,7 @@ mod package;
 mod permissions;
 pub use git::Fetch;
 pub use link::Linked;
-pub use link::OrderedPlan;
+pub use link::{CertainFailure, OrderedPlan};
 pub(crate) mod bounded_read;
 #[cfg(target_os = "linux")]
 #[path = "directory_provider/atomic.rs"]

@@ -149,6 +149,7 @@ pub(crate) fn build(
             // Empty, not removed: then no configuration counts.
             command.env("RUSTC_WRAPPER", "");
             command.env("RUSTC_WORKSPACE_WRAPPER", "");
+            command.args(launcher_build::own_folders(runtime, &directory));
         }
         checked(&mut command)?;
         checked(

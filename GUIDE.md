@@ -553,6 +553,48 @@ This intentionally exits nonzero: the empty vector causes division by zero in `m
 
 These [compiler inferences](verification/README.md#spike-5-program-guarantees) are independent of the Lean checks below.
 
+#### Programs that are certain to fail
+
+`check` refuses a program whose `main` cannot end well, whatever its input. A
+failure that some run can avoid is at most a note:
+
+```text
+half(n: Int) → Int
+  spec
+    requires n > 0
+  ← quotient(10, n)
+
+main(n: Int) → Int ←
+  rest ← if n > 7 then quotient(n, 0) else n
+  half(0) + rest
+```
+
+```text
+p.tes:line 7: note: this stops the program whenever it is reached: division by zero
+p.tes:line 8: this always stops the program: half needs n > 0, and n is 0 here
+```
+
+It refuses for:
+
+- a call that breaks a `requires`, and a broken `ensures` or `assert`;
+- division by zero;
+- an index or a `slice` that is out of range;
+- `must` of a `None` or an `Err`;
+- a `loopDecreasing` whose size is negative at the start or never gets smaller.
+
+Any other certain failure is a note, such as `toU8(300)`. `check` says nothing yet
+of numbers past 64 bits (`bn-2ejx2`).
+
+A failure is not certain behind a condition, a `?`, a task or a wait for input. If
+every branch fails, the `if` or `match` fails too. A function other than `main` gets
+a note if each of its calls fails, since the program may never call it. In code that
+never runs, as in `if false then ...`, `check` says nothing.
+
+`run`, `build` and `test` do not refuse, and `expectFailure` works as before. If
+`check` says nothing, a program can still fail: it reports only what follows from
+constants, ranges and known lengths. Programs that only work on arrays are not
+searched in this way.
+
 ### Retrieve source-linked context
 
 Use `context` to get a ranked JSON page about a definition, an expression
@@ -3381,7 +3423,9 @@ size of its state first and compares it with the round before. A size that is no
 smaller stops the program with both numbers, as in `loop measure must decrease and
 remain nonnegative: 2 → 2`, before the step is called again. The step also runs at
 size zero, so that it can return `Stop(result)`, of any type. Checked failures in
-the size and the step propagate normally. In a pipeline the start flows in:
+the size and the step propagate normally.
+`check` refuses a program in which such a loop
+[is certain to fail](#programs-that-are-certain-to-fail). In a pipeline the start flows in:
 `n → loopDecreasing(size, step)`.
 
 `loopFuel(step, fuel, seed)` accepts any supported invariant state type and

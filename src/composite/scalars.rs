@@ -30,6 +30,7 @@ mod affine;
 mod bytes;
 mod call_lengths;
 mod called;
+pub(crate) mod certain;
 pub(crate) mod contract_check;
 pub(crate) use bytes::ByteOp;
 mod collections;
@@ -2025,6 +2026,8 @@ pub(crate) struct Plan {
     closures: BTreeMap<usize, parser::ScalarClosure>,
     /// The steps of each expanded call, inner calls first.
     regions: Vec<regions::Region>,
+    /// The names of parameters and results: name, line of the function, slot.
+    names: Vec<(String, usize, usize)>,
     outputs: Vec<(String, usize)>,
     output_kinds: Vec<Kind>,
     result_layout: crate::products::Layout<usize>,
@@ -3590,6 +3593,7 @@ impl Plan {
             structured: graph.output_layout.is_some(),
             has_secret_data: false,
             signature: graph.span(line),
+            names: graph.names.clone(),
             durable_names,
             durable_output: source
                 .lines()

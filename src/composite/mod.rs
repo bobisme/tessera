@@ -409,6 +409,16 @@ impl Program {
             .map_or_else(Vec::new, scalars::Plan::subtractions)
     }
 
+    /// The certain failures of the program, or of the function `name` of it.
+    pub fn certain(
+        &self,
+        linked: &crate::modules::Linked,
+        name: Option<&str>,
+    ) -> Vec<crate::modules::CertainFailure> {
+        let plan = self.scalars.as_ref();
+        plan.map_or_else(Vec::new, |plan| linked.certain(plan, name))
+    }
+
     pub(crate) fn scalar_plan(&self) -> Option<&scalars::Plan> {
         self.scalars.as_ref()
     }

@@ -212,9 +212,10 @@ it needs. A pure program is about 330 KB; the image is 1,360 KB.
 - Released launchers, which are those of `native-runtime-distribution` and of a
   `tessera` that is not a debug build, are compiled without a wrapper such as `kache`,
   also if Cargo's configuration names one. A cache can give code that was compiled
-  elsewhere, and changes the paths in it. Tests and debug builds use the wrapper. The
-  same sources can still give another image in another folder: it has paths of the
-  machine that built it.
+  elsewhere, and changes the paths in it. Tests and debug builds use the wrapper.
+- A launcher has no path of the machine that built it, so nobody sees whose machine
+  it was, and the same sources and compiler give the same image in every folder.
+  Panics name `/cargo/registry/...`, `/rustc/COMMIT/library/...` and `../../src/...`.
 - Constants with addresses in them (`.data.rel.ro`, pieces `tessera.relro.*`) are
   filled in by the loader, which then protects the whole region with one call. That
   call fails if a page is not mapped, so a gap there is memory with zeros, and only

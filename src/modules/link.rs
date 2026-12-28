@@ -100,6 +100,13 @@ pub struct Linked {
     pub(super) local_types: Vec<super::local_types::Placed>,
 }
 
+/// A place where every run that gets there fails. It is `fatal` if the program
+/// can never end well because of it.
+pub struct CertainFailure {
+    pub fatal: bool,
+    pub message: String,
+}
+
 /// How to link an entry.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum EntryAs {
@@ -324,6 +331,11 @@ impl OrderedPlan<'_> {
 
     pub fn notes(&self) -> Vec<String> {
         self.scalar.subtractions()
+    }
+
+    /// See [`Linked::certain`].
+    pub fn certain(&self, name: Option<&str>) -> Vec<CertainFailure> {
+        self.linked.certain(&self.scalar, name)
     }
 
     /// Whether the entry has parameters to read from the launcher's input.
@@ -786,6 +798,17 @@ impl Linked {
             .map(|text| rewrite(text).unwrap_or_else(|| text.to_owned()))
             .collect::<Vec<_>>()
             .join("\n")
+    }
+
+    /// The certain failures of the program, or of the function `name` of it, for
+    /// `check`.
+    pub(crate) fn certain(&self, plan: &scalars::Plan, name: Option<&str>) -> Vec<CertainFailure> {
+        let found = plan.certain(&self.source, name).into_iter();
+        let written = found.map(|found| CertainFailure {
+            fatal: found.fatal,
+            message: self.diagnostic(found.message),
+        });
+        written.collect()
     }
 
     pub(crate) fn observation_span(&self, span: &SourceSpan) -> Option<SourceSpan> {
