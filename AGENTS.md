@@ -1,5 +1,8 @@
 # Tessera
 
+> **Work continues in `~/src/tessera-ocaml`** (Bob, 2026-12-28), a new compiler for the same language. The rewrite here is off: do not
+> start or go on with tasks of this project unless Bob asks for it. It stays as a source of test programs and expected results.
+
 Tessera is an experimental **array programming language for AI agents**. Write a calculation as a pipeline, inspect every intermediate value, or describe the result you want and ask Tessera to find a program that produces it.
 
 ## Primary directives
