@@ -4,7 +4,7 @@
 use super::{
     ScalarOp, elementwise, sequence::INVALID_CURSOR, structured_tests::link, text::tests::run_fixture,
 };
-use super::super::lengths::Witness;
+use super::super::lengths::{Term, Witness};
 use crate::{
     FailureClass,
     native_ssa::{
@@ -210,8 +210,8 @@ fn broadcasting_keeps_only_a_length_that_it_can_not_stretch() {
     let found: Vec<_> = (plan.steps.iter().enumerate())
         .filter(|(_, step)| matches!(step.op, ScalarOp::Elementwise(..)))
         .map(|(index, _)| match lengths.axis(index + 1, 0) {
-            Witness::Named(name) => name,
-            Witness::Slot(slot, _) if slot == index + 1 => "its own".into(),
+            Term::Of(Witness::Named(name)) => name,
+            Term::Of(Witness::Slot(slot, _)) if slot == index + 1 => "its own".into(),
             other => panic!("{other:?}"),
         })
         .collect();

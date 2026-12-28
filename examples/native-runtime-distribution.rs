@@ -250,6 +250,7 @@ fn build_in(
     let mut launcher_target =
         shared.map_or_else(|| stage.join("launcher-target"), Path::to_path_buf);
     let mut tested = build_package::Tested {
+        cached: shared.is_some(),
         swapped: shared.and_then(|_| env::var(TEST_LAUNCHER).ok()),
         filled: shared.is_some() && env::var_os(TEST_FILLED).is_some(),
         ..Default::default()

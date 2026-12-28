@@ -6,7 +6,7 @@
 //! once, and a loop state can lose its length on the way.
 use super::{
     Plan, Refused, ScalarOp, Step,
-    lengths::{Lengths, Witness},
+    lengths::{Lengths, Term, Witness},
     sized,
     symbolic::{Boundary, Calls},
 };
@@ -16,12 +16,6 @@ use std::{collections::BTreeMap, ops::Range};
 #[cfg(test)]
 #[path = "call_lengths_tests.rs"]
 mod tests;
-
-#[derive(Clone, PartialEq)]
-enum Length {
-    Fixed(usize),
-    Of(Witness),
-}
 
 /// `checks` are the steps that compare a value with a signature, and `starts`
 /// the first step of each call.
@@ -41,10 +35,9 @@ pub(super) fn check(
     #[cfg(debug_assertions)]
     let mut accepted = Vec::new();
     let line = |line: usize| linked.lines.get(line.checked_sub(1)?).copied();
-    let describe = |length: &Length| match length {
-        Length::Fixed(n) => n.to_string(),
-        Length::Of(Witness::Named(name)) => format!("the entry's '{name}'"),
-        Length::Of(witness) => table.describe(plan, witness, |span| line(span.line)),
+    let describe = |length: &Term| match length {
+        Term::Of(Witness::Named(name)) => format!("the entry's '{name}'"),
+        length => table.describe(length, |span| line(span.line)),
     };
     for (index, boundary) in checks {
         let step = &plan.steps[*index];
@@ -55,22 +48,15 @@ pub(super) fn check(
             let name = &named.name;
             let refuse = |why| Err(at(boundary.error(why)));
             let length = match (named.length, named.inside) {
-                (Some(n), _) => Length::Fixed(n),
+                (Some(n), _) => Term::Fixed(n),
                 (None, Some(head)) => {
                     return refuse(format!(
                         "'{name}' is inside {head}, where nothing compares lengths; write '_' instead"
                     ));
                 }
-                (None, None) => {
-                    let length = table.at(step.src, &named.place);
-                    // The place where the length first appeared can say it.
-                    match length.fixed(plan) {
-                        Some(n) => Length::Fixed(n),
-                        None => Length::Of(length),
-                    }
-                }
+                (None, None) => table.term(step.src, &named.place),
             };
-            if let Length::Of(Witness::Slot(slot, _)) = &length
+            if let Term::Of(Witness::Slot(slot, _)) = &length
                 && changes(&loops, *index, starts[boundary.call()], *slot)
             {
                 let length = describe(&length);
@@ -79,7 +65,7 @@ pub(super) fn check(
                 ));
             }
             #[cfg(debug_assertions)]
-            if let Length::Of(witness) = &length {
+            if let Term::Of(witness) = &length {
                 accepted.push((*index, (named.place, witness.clone())));
             }
             let first = known.entry((boundary.call(), named.name.clone()));

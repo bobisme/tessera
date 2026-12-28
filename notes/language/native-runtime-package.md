@@ -206,6 +206,15 @@ it needs. A pure program is about 330 KB; the image is 1,360 KB.
   is relocated, and no page inside a gap is mapped. A gap need not begin at a page:
   what follows keeps its place within a page and can share one with what lies
   before the gap. That page is then mapped at two addresses.
+- Up to a page of each gap stays in the file, and all of a piece that is too small
+  for one. A build overwrites it, with `int3` for code and 0xa5 for constants. What a
+  program has therefore does not depend on where the pieces lie (`bn-wof8u`).
+- Released launchers, which are those of `native-runtime-distribution` and of a
+  `tessera` that is not a debug build, are compiled without a wrapper such as `kache`,
+  also if Cargo's configuration names one. A cache can give code that was compiled
+  elsewhere, and changes the paths in it. Tests and debug builds use the wrapper. The
+  same sources can still give another image in another folder: it has paths of the
+  machine that built it.
 - Constants with addresses in them (`.data.rel.ro`, pieces `tessera.relro.*`) are
   filled in by the loader, which then protects the whole region with one call. That
   call fails if a page is not mapped, so a gap there is memory with zeros, and only

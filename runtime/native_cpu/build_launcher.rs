@@ -169,8 +169,9 @@ pub(crate) fn archive(
         .arg("--")
         .args(FLAGS)
         .args(more)
-        // A distribution build must not borrow an enclosing invocation's
-        // flags or wrappers for its independently identified launcher.
+        // A launcher must not borrow an enclosing invocation's flags or wrappers.
+        // One that Cargo's configuration names still counts: `build_package.rs`
+        // says who may use it.
         .env_remove("CARGO_ENCODED_RUSTFLAGS")
         .env_remove("RUSTFLAGS")
         .env_remove("RUSTC_WRAPPER")

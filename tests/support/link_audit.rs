@@ -551,7 +551,8 @@ fn loaded(files: &[Linked<'_>; 2]) {
     );
 }
 
-/// The image's loaded bytes stay, except where a program must connect.
+/// The image's loaded bytes stay, except where a program must connect. A piece
+/// that the program leaves out has only the pattern, so far as it is there.
 fn unchanged(image: &[u8], finished: &[u8]) {
     let header = Header::parse(image).unwrap();
     let sections = header.sections(LE, image).unwrap();
@@ -569,6 +570,22 @@ fn unchanged(image: &[u8], finished: &[u8]) {
             allowed.push(start..start + section.sh_size(LE));
         }
     }
+    let after = Header::parse(finished).unwrap();
+    let kept = after.sections(LE, finished).unwrap();
+    let kept: BTreeSet<_> = kept
+        .iter()
+        .map(|section| kept.section_name(LE, section).unwrap())
+        .collect();
+    let mut left_out = Vec::new();
+    for section in sections.iter() {
+        let name = sections.section_name(LE, section).unwrap();
+        if name.starts_with(b"tessera.") && !kept.contains(name) {
+            let start = section.sh_offset(LE);
+            let code = section.sh_flags(LE) & u64::from(elf::SHF_EXECINSTR) != 0;
+            let pattern = if code { 0xcc } else { 0xa5 };
+            left_out.push((start..start + section.sh_size(LE), pattern));
+        }
+    }
     let table = sections.symbols(LE, image, elf::SHT_SYMTAB).unwrap();
     let segments = header.program_headers(LE, image).unwrap();
     let load = || segments.iter().filter(|s| s.p_type(LE) == elf::PT_LOAD);
@@ -582,7 +599,6 @@ fn unchanged(image: &[u8], finished: &[u8]) {
             allowed.push(start..start + 4);
         }
     }
-    let after = Header::parse(finished).unwrap();
     for segment in after.program_headers(LE, finished).unwrap() {
         let (address, size) = (segment.p_vaddr(LE), segment.p_filesz(LE));
         let own = |s: &&elf::ProgramHeader64<LE>| {
@@ -599,6 +615,10 @@ fn unchanged(image: &[u8], finished: &[u8]) {
         let start = before.p_offset(LE) + address - before.p_vaddr(LE);
         for at in 0..size {
             let (old, new) = (start + at, segment.p_offset(LE) + at);
+            if let Some((_, pattern)) = left_out.iter().find(|(r, _)| r.contains(&old)) {
+                assert_eq!(finished[new as usize], *pattern, "left out {old:#x}");
+                continue;
+            }
             if image[old as usize] != finished[new as usize] {
                 // The file header names the sections and headers.
                 let known = old < 64 || allowed.iter().any(|r| r.contains(&old));

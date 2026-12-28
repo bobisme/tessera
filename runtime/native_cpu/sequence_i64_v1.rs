@@ -174,6 +174,7 @@ pub mod accounting {
         static RELEASE_CALLS: Cell<usize> = const { Cell::new(0) };
         static TRAFFIC: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
         static DENY_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+        static REBUILT: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
     }
 
     pub fn counts() -> (usize, usize, usize) {
@@ -219,6 +220,21 @@ pub mod accounting {
     pub fn copied(bytes: usize) {
         let (copied, allocated) = TRAFFIC.get();
         TRAFFIC.set((copied + bytes, allocated));
+    }
+
+    /// Rows that moved because their block grew, and keys hashed for an index.
+    pub fn rebuilt() -> (usize, usize) {
+        REBUILT.get()
+    }
+
+    pub fn moved(rows: usize) {
+        let (moved, hashed) = REBUILT.get();
+        REBUILT.set((moved + rows, hashed));
+    }
+
+    pub fn hashed() {
+        let (moved, hashed) = REBUILT.get();
+        REBUILT.set((moved, hashed + 1));
     }
 
     pub fn acquire(bytes: usize) {

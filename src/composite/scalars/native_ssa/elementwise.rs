@@ -1,6 +1,6 @@
 //! Admit elementwise arithmetic on sequences and rank-one arrays. Arrays of a
 //! higher rank have the same cells in another loop (`comparisons.rs`).
-use super::super::lengths::{Lengths, Witness};
+use super::super::lengths::{Lengths, Term};
 use super::{
     layouts::Layouts,
     sequence::{self, Cell, INVALID_CURSOR, REFUSED},
@@ -21,20 +21,20 @@ pub(super) enum Operand {
 pub(super) struct Lazy<'a> {
     pub(super) plan: &'a Plan,
     pub(super) linked: Option<&'a Linked>,
-    pub(super) table: OnceCell<Lengths>,
+    pub(super) table: OnceCell<Lengths<'a>>,
 }
 
-impl Lazy<'_> {
-    fn table(&self) -> &Lengths {
+impl<'a> Lazy<'a> {
+    fn table(&self) -> &Lengths<'a> {
         self.table.get_or_init(|| Lengths::of(self.plan))
     }
 
-    pub(super) fn axis(&self, slot: usize, axis: usize) -> Witness {
-        self.table().at(slot, &(vec![], axis))
+    pub(super) fn axis(&self, slot: usize, axis: usize) -> Term {
+        self.table().term(slot, &(vec![], axis))
     }
 
-    fn describe(&self, length: &Witness) -> String {
-        self.table().describe(self.plan, length, |span| {
+    fn describe(&self, length: &Term) -> String {
+        self.table().describe(length, |span| {
             let origin = super::mapped_origin(self.linked, None, Some(span.clone()), vec![]);
             origin.operation.map(|span| span.line)
         })
@@ -189,13 +189,10 @@ pub(super) fn operation(
         match [a, b].map(|slot| &plan.slots[slot]) {
             [Kind::Dense(_, left), Kind::Dense(_, right)] => match [left[0], right[0]] {
                 [Some(left), Some(right)] if left == right => {}
-                fixed => {
+                _ => {
                     let [left, right] = [a, b].map(|slot| lengths.axis(slot, 0));
                     if left != right {
-                        let [left, right] =
-                            [(fixed[0], left), (fixed[1], right)].map(|(fixed, length)| {
-                                fixed.map_or_else(|| lengths.describe(&length), |n| n.to_string())
-                            });
+                        let [left, right] = [&left, &right].map(|length| lengths.describe(length));
                         return Err(format!(
                             "elementwise arithmetic on arrays needs equal lengths, but {left} and {right} are not known to be equal"
                         )

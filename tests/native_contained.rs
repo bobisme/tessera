@@ -62,6 +62,9 @@ fn a_compiler_without_images_asks_for_a_package() {
     );
 }
 
+/// In a release build with a compiler cache in Cargo's configuration, this can fail
+/// without a fault: then only the launchers inside `tessera` are made without the
+/// cache, which can write other paths into the code (bn-wof8u).
 #[cfg(feature = "native-images")]
 #[test]
 fn contained_launchers_build_what_a_package_builds() {

@@ -7,7 +7,7 @@
 //! of a helper have the same length is a question for `call_lengths`.
 use super::{
     Kind, Plan, Refused,
-    lengths::{Lengths, Witness},
+    lengths::{Lengths, Term, Witness},
 };
 use crate::parser::call_note;
 
@@ -23,10 +23,13 @@ pub(super) fn check(plan: &Plan, reads: &[Read]) -> Result<(), Refused> {
         let (Kind::Dense(cell, shape), actual) = (field(index + 1), field(step.src)) else {
             unreachable!("a read as an array")
         };
-        let length = table.at(step.src, &(path.clone(), 0));
-        let axis = length.axis(plan);
-        let known = axis.is_some_and(|known| shape[0].is_none() || shape[0] == known)
-            && (name.as_ref()).is_none_or(|name| length == Witness::Named(name.clone()));
+        let place = (path.clone(), 0);
+        let from_array = table.from_array(step.src, &place);
+        let length = table.term(step.src, &place);
+        let named = |name: &String| Term::Of(Witness::Named(name.clone()));
+        let known = from_array
+            && shape[0].is_none_or(|n| length == Term::Fixed(n))
+            && name.as_ref().is_none_or(|name| length == named(name));
         if known {
             continue;
         }
@@ -35,10 +38,10 @@ pub(super) fn check(plan: &Plan, reads: &[Read]) -> Result<(), Refused> {
             (None, Some(n)) => n.to_string(),
             (None, None) => "_".into(),
         };
-        let why = if axis.is_none() {
-            "does not come from an array".to_owned()
-        } else {
+        let why = if from_array {
             format!("is not known to be {shown}")
+        } else {
+            "does not come from an array".to_owned()
         };
         let note = call_note(&step.call_lines, step.line);
         return Err(format!(

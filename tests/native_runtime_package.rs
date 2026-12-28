@@ -187,7 +187,8 @@ fn builds_v1_distribution_and_checks_architecture_and_system_requirements() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("runtime/native_cpu/package_core_v1.c");
-    let json = distribution::build(root, &source, "cc").unwrap();
+    // The launchers do not matter here, so they need no build from scratch.
+    let json = distribution::build_shared(root, &source, "cc").unwrap();
     let mut req: Requirement = serde_json::from_str(&json).unwrap();
     assert_eq!(req.identity.abi, "tessera-native-cpu-v1.0");
     assert!(req.identity.toolchain.contains(env!("TESSERA_BUILD_ID")));

@@ -81,9 +81,14 @@ pub(crate) fn compiler(name: &str) -> Result<(PathBuf, String), String> {
     Ok((cc, triple))
 }
 
-/// What only the package of a test has.
+/// What only the package of a test has, or a compiler for work on tessera.
 #[derive(Default)]
 pub(crate) struct Tested<'a> {
+    /// The launchers may come from a compiler cache that Cargo's configuration
+    /// names, which saves time in a new folder. It can give code that was compiled
+    /// elsewhere, and changes the paths in it. A released launcher is only what the
+    /// compiler made of these sources here (bn-wof8u).
+    pub(crate) cached: bool,
     /// The component of the launcher in the place of the provider launcher.
     pub(crate) swapped: Option<String>,
     /// The images keep what a program does not need, filled with a pattern.
@@ -140,6 +145,11 @@ pub(crate) fn build(
         let directory = launcher_target.join(launcher.directory);
         let (mut command, archive) =
             launcher_build::archive(runtime, &directory, launcher.feature, tested.flags);
+        if !tested.cached {
+            // Empty, not removed: then no configuration counts.
+            command.env("RUSTC_WRAPPER", "");
+            command.env("RUSTC_WORKSPACE_WRAPPER", "");
+        }
         checked(&mut command)?;
         checked(
             Command::new(cc)

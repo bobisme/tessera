@@ -20,6 +20,11 @@
 //! place within a page. So it can share a page of the file with what lies before
 //! the gap, and has it in memory at two addresses.
 //!
+//! A cut takes whole pages, so up to a page of each gap stays in the file, and all
+//! of one that is too small. Which contents that would be depends on the layout of
+//! the image, so they are overwritten: no program has contents that it does not
+//! need, only their room (bn-wof8u).
+//!
 //! Constants with addresses in them are different. The loader fills those in and
 //! then protects the whole region with one call, which fails if something in it is
 //! not mapped. So a gap there is memory that has zeros and is not in the file. The
@@ -77,11 +82,11 @@ const OPENINGS: [&[u8]; 2] = [b"tessera_launcher_entry_v1", b"tessera_task_entry
 const FUNCTIONS: &[u8] = b".tessera.functions";
 /// A piece: `PREFIX` + kind + `.` + the groups that need it, in hex.
 const PIECE: &[u8] = b"tessera.";
-/// An image for tests has this section. What a program does not need then stays in
-/// the file, filled with [`FILL`], so that a use of it shows. Zeros could pass for
-/// an empty text.
+/// An image for tests has this section. Nothing is cut then, so all that a program
+/// does not need is there as [`FILL`], and a use of it shows.
 const FILLED: &[u8] = b".tessera.filled";
-/// No address, no length and no number that a test expects. Code gets `int3`.
+/// In the place of what a program does not need: no address, no length and no
+/// number that a test expects. Zeros could pass for an empty text. Code gets `int3`.
 const FILL: [u8; 2] = [0xa5, 0xcc];
 /// Notes that only reserve program headers.
 const SPARE: &[u8] = b".note.tessera.";
@@ -851,11 +856,11 @@ pub fn finish(image: &[u8], objects: &[&[u8]], symbols: bool) -> Result<Vec<u8>>
     let unused = image.unused(used, symbols);
     let free = drop_relocations(&image, &unused, &mut out, &mut sections)?;
     let gaps = if image.filled {
-        fill(&image, &unused, &mut out)?;
         Vec::new()
     } else {
         image.gaps(&unused, free, room)?
     };
+    fill(&image, &unused, &gaps, &mut out)?;
     let mut cut = Cut {
         sections: unused,
         gaps,
@@ -1050,17 +1055,19 @@ fn drop_relocations(
     Ok(free)
 }
 
-/// Make a use of the pieces that a program leaves out show, for tests.
-fn fill(image: &Image<'_>, unused: &BTreeSet<usize>, out: &mut [u8]) -> Result<()> {
-    for (index, _) in &image.pieces {
-        if unused.contains(index) {
-            let section = &image.sections[*index];
-            let place = place(section, image.data).and_then(|place| out.get_mut(place));
-            let code = section.sh_flags(LE) & u64::from(elf::SHF_EXECINSTR) != 0;
-            place
-                .ok_or_else(|| bad_image("a piece is outside the file"))?
-                .fill(FILL[usize::from(code)]);
+/// Overwrite the unused sections, except for what the gaps cut out anyway.
+fn fill(image: &Image<'_>, unused: &BTreeSet<usize>, gaps: &[Gap], out: &mut [u8]) -> Result<()> {
+    for &index in unused {
+        let section = &image.sections[index];
+        let damaged = || bad_image("a piece is outside the file");
+        let mut place = place(section, image.data).ok_or_else(damaged)?;
+        // A gap has whole sections, and its first pages go.
+        if let Some(gap) = gaps.iter().find(|gap| gap.0.contains(&place.start)) {
+            place.start = place.end.min(place.start.max(gap.0.start + gap.cut()));
         }
+        let code = section.sh_flags(LE) & u64::from(elf::SHF_EXECINSTR) != 0;
+        let rest = out.get_mut(place).ok_or_else(damaged)?;
+        rest.fill(FILL[usize::from(code)]);
     }
     Ok(())
 }

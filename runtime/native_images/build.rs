@@ -39,7 +39,8 @@ fn build(out: &Path) -> Result<String, String> {
     let core = runtime.join("package_core_v1.c");
     // Tests keep their launchers there, so a change is compiled once for both.
     // Anything else is made from scratch, in a directory of its own.
-    let launchers = if env::var("PROFILE").is_ok_and(|profile| profile == "debug") {
+    let debug = env::var("PROFILE").is_ok_and(|profile| profile == "debug");
+    let launchers = if debug {
         repository.join("target/test-launcher")
     } else {
         out.join("launchers")
@@ -65,7 +66,10 @@ fn build(out: &Path) -> Result<String, String> {
         &cc,
         &launchers,
         stage.path(),
-        &build_package::Tested::default(),
+        &build_package::Tested {
+            cached: debug,
+            ..Default::default()
+        },
         &larger,
     )?;
 

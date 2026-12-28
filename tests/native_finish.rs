@@ -430,6 +430,40 @@ fn stored(program: &[u8]) -> Vec<std::ops::Range<u64>> {
         .collect()
 }
 
+/// A finished file has nothing of what it leaves out, wherever that lies: what no
+/// cut removes is overwritten (bn-wof8u). This looks at every byte of the file up
+/// to the end of the last segment, and says how many are overwritten.
+fn nothing_left(image: &[u8], finished: &[u8], left: &[std::ops::Range<u64>]) -> usize {
+    use object::{Object, ObjectSegment};
+    let file = object::File::parse(finished).unwrap();
+    let mut segments: Vec<_> = file
+        .segments()
+        .map(|s| (s.file_range(), s.address()))
+        .collect();
+    segments.sort();
+    let empty = |byte: &u8| [0, 0xa5, 0xcc].contains(byte);
+    let (mut end, mut overwritten) = (0, 0);
+    let mut check = |bytes: &[u8], at: u64| {
+        let real = bytes.iter().position(|byte| !empty(byte));
+        assert_eq!(real, None, "{at:#x} of {} bytes", image.len());
+        overwritten += bytes.iter().filter(|&&byte| byte != 0).count();
+    };
+    for ((start, size), address) in segments {
+        // Between the segments of a file is what is left of a gap.
+        check(&finished[end.min(start) as usize..start as usize], end);
+        for range in left {
+            let from = range.start.max(address);
+            let to = range.end.min(address + size);
+            if from < to {
+                let at = |place: u64| (place - address + start) as usize;
+                check(&finished[at(from)..at(to)], from);
+            }
+        }
+        end = end.max(start + size);
+    }
+    overwritten
+}
+
 /// The table of the loader: place, type and symbol, and addend.
 fn relocations(program: &[u8]) -> Vec<(u64, u64, i64)> {
     use object::{Object, ObjectSection};
@@ -475,7 +509,7 @@ fn each_function_comes_with_what_it_needs() {
     pieces::tests::groups_belong_together(&read(package.path("runtime/regex-launcher-v1.o")));
     let pair = Path::new(ROOT).join("tests/fixtures/tasks/concurrent-pair.tes");
     let source = package.source("fallible.tes", FALLIBLE);
-    let mut tried = BTreeSet::new();
+    let (mut tried, mut overwritten) = (BTreeSet::new(), 0);
     let serve = Path::new(ROOT).join("tests/fixtures/network/serve.tes");
     for (source, flags, other) in [
         (&source, &[][..], None),
@@ -526,6 +560,7 @@ fn each_function_comes_with_what_it_needs() {
                 }
             }
             assert_eq!(kept.len() + dropped, relocations(&image).len(), "{name}");
+            overwritten += nothing_left(&image, &finished, &left);
             // Its pieces are in the file, whole.
             let ranges = stored(&finished);
             use object::{Object, ObjectSection};
@@ -548,6 +583,8 @@ fn each_function_comes_with_what_it_needs() {
     }
     let all: usize = GROUPS.iter().map(|(_, names)| names.len()).sum();
     assert_eq!(tried.len(), all);
+    // Or the check above has seen nothing.
+    assert!(overwritten > 100_000, "{overwritten}");
 }
 
 /// Without `--symbols` neighbouring pieces are one section. The loaded bytes are the
@@ -570,6 +607,18 @@ fn neighbouring_pieces_are_one_section() {
         let program = [&captured.kernel[..], &captured.metadata];
         let plain = tessera::native_link::finish_image(&image, &program, false).unwrap();
         let named = finish_image(&image, &program).unwrap();
+        // Here the unwinding tables go too.
+        let mut left = left_out(&image, &pieces_of(&named));
+        nothing_left(&image, &named, &left);
+        let whole = object::File::parse(&image[..]).unwrap();
+        let tables = whole.sections().filter(|s| {
+            let name = s.name().unwrap();
+            name.starts_with(".eh_frame") || name == ".gcc_except_table"
+        });
+        let before = left.len();
+        left.extend(tables.map(|s| s.address()..s.address() + s.size()));
+        assert!(left.len() > before);
+        nothing_left(&image, &plain, &left);
         let [plain, named] = [&plain, &named].map(|data| object::File::parse(&data[..]).unwrap());
         let pieces = |file: &object::File<'_>| -> Vec<_> {
             let found = file

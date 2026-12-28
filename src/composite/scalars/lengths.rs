@@ -6,6 +6,10 @@
 //! [`Walk::step`] makes a witness of its own, so one that is forgotten refuses
 //! a program and never accepts a wrong one.
 //!
+//! What a user of the table compares is a [`Term`]: the number, if some type says
+//! it, or else the witness. Two equal terms are the same length in every run. All
+//! checks ask [`Lengths::term`], so they agree about what is known.
+//!
 //! The table is computed from the finished plan and not stored in it, so no
 //! pass can leave it stale. A slot inside the body of a loop has one value in
 //! each turn; its witness is about that turn, and never leaves the loop.
@@ -27,6 +31,14 @@ pub(super) enum Witness {
     Slot(usize, Place),
 }
 
+/// A length, as far as the plan says it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Term {
+    Fixed(usize),
+    /// Unknown. It is equal only to a length that first appeared there too.
+    Of(Witness),
+}
+
 impl Kind {
     /// The type at the end of these tuple and record fields.
     pub(super) fn at(&self, path: &[usize]) -> Option<&Self> {
@@ -41,7 +53,7 @@ impl Kind {
 impl Witness {
     /// The type of the axis where the length first appeared: the length, or
     /// `None` if it is unknown there. There is no axis if it was a `Seq`.
-    pub(super) fn axis(&self, plan: &Plan) -> Option<Option<usize>> {
+    fn axis(&self, plan: &Plan) -> Option<Option<usize>> {
         let (kind, (path, axis)) = match self {
             // Only arrays have names for their lengths.
             Self::Named(_) => return Some(None),
@@ -53,16 +65,15 @@ impl Witness {
         };
         shape.get(*axis).copied()
     }
-
-    pub(super) fn fixed(&self, plan: &Plan) -> Option<usize> {
-        self.axis(plan).flatten()
-    }
 }
 
 /// The places of a slot whose length first appeared elsewhere.
 type Kept = BTreeMap<Place, Witness>;
 
-pub(super) struct Lengths(Vec<Kept>);
+pub(super) struct Lengths<'a> {
+    plan: &'a Plan,
+    slots: Vec<Kept>,
+}
 
 #[cfg(test)]
 thread_local! {
@@ -72,8 +83,8 @@ thread_local! {
     pub(super) static WRONG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-impl Lengths {
-    pub(super) fn of(plan: &Plan) -> Self {
+impl<'a> Lengths<'a> {
+    pub(super) fn of(plan: &'a Plan) -> Self {
         #[cfg(test)]
         TABLES.set(TABLES.get() + 1);
         let mut walk = Walk {
@@ -99,26 +110,47 @@ impl Lengths {
                 }
             };
         }
-        Self(walk.slots)
+        let slots = walk.slots;
+        Self { plan, slots }
     }
 
-    pub(super) fn at(&self, slot: usize, place: &Place) -> Witness {
-        witness(&self.0, slot, place)
+    /// The type of the slot can say the length, or the type of the place where it
+    /// first appeared.
+    pub(super) fn term(&self, slot: usize, place: &Place) -> Term {
+        let (path, axis) = place;
+        let own = match self.plan.slots[slot].at(path) {
+            Some(Kind::Dense(_, shape)) => shape[*axis],
+            _ => None,
+        };
+        let length = witness(&self.slots, slot, place);
+        match own.or_else(|| length.axis(self.plan).flatten()) {
+            Some(n) => Term::Fixed(n),
+            None => Term::Of(length),
+        }
+    }
+
+    /// Whether the length first appeared in an array, and not in a `Seq`.
+    pub(super) fn from_array(&self, slot: usize, place: &Place) -> bool {
+        witness(&self.slots, slot, place).axis(self.plan).is_some()
     }
 
     /// Name a length for a message. A step has a line of the linked text, for
     /// which `line` gives the line of the source.
     pub(super) fn describe(
         &self,
-        plan: &Plan,
-        length: &Witness,
+        length: &Term,
         line: impl Fn(&SourceSpan) -> Option<usize>,
     ) -> String {
+        let length = match length {
+            Term::Fixed(n) => return n.to_string(),
+            Term::Of(length) => length,
+        };
         match length {
             Witness::Named(name) => format!("'{name}'"),
             Witness::Input(argument, _) => format!("the length of argument {}", argument + 1),
             Witness::Slot(slot, _) => {
-                let Some(step) = slot.checked_sub(1).map(|index| &plan.steps[index]) else {
+                let step = slot.checked_sub(1).map(|index| &self.plan.steps[index]);
+                let Some(step) = step else {
                     return "the length of argument 1".into();
                 };
                 let what = match step.op {

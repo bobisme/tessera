@@ -110,6 +110,10 @@ const ROOM_AT: u32 = 48;
 const INSIDE: usize = 2048;
 /// Bit of the first word of a lane whose collection has its own allocation.
 const APART: u64 = 1 << 63;
+/// The room of a new sequence, in rows and in bytes of text, because one that
+/// grows once usually grows again.
+const FIRST_ROWS: usize = 4;
+const FIRST_BYTES: usize = 64;
 /// A nested collection below this many bytes moves into the arena.
 const SMALL: usize = 512;
 pub(super) const INT: u64 = 1;
@@ -720,6 +724,8 @@ pub(super) fn probe(
 /// found one; the strong hash always does.
 fn point(index: &mut [u64], strong: bool, rows: impl Iterator<Item = (usize, u64)>) -> bool {
     for (row, hash) in rows {
+        #[cfg(test)]
+        accounting::hashed();
         let Some(slot) = places(index.len(), hash, strong).find(|&at| index[at] == 0) else {
             return false;
         };
@@ -842,6 +848,28 @@ impl<'a> Rows<'a> {
     #[allow(dead_code)]
     pub(super) fn len(self) -> usize {
         self.len
+    }
+
+    /// The capacity of a copy of these rows that is to hold `need` rows. It never
+    /// makes the index larger than that of the source and that of `need` rows, so
+    /// it costs no index that an exact copy could take over.
+    fn room(self, need: usize) -> Option<usize> {
+        if need <= self.capacity {
+            // Growth gives no more than this. A table with more has lost rows.
+            let most = need.saturating_mul(2).max(FIRST_ROWS);
+            Some(self.capacity.min(most))
+        } else {
+            // As many rows as the index of `need` rows serves.
+            need.checked_next_power_of_two()
+        }
+    }
+
+    /// The size of the arena in a copy of this root block: that of the source,
+    /// but no more than growth gives for the bytes in use.
+    fn arena_room(self) -> usize {
+        // SAFETY: a root block starts with its header.
+        let bytes = unsafe { self.cells.sub(HEADER).add(3).read() } as usize;
+        bytes.min(self.used.saturating_mul(2).max(FIRST_BYTES))
     }
 
     fn index(self) -> &'a [u64] {
@@ -2158,6 +2186,7 @@ impl Block {
         #[cfg(test)]
         {
             accounting::copied(words * 8);
+            accounting::moved(rows.len);
             accounting::release(old.size());
         }
         self.0 = grown.0;
@@ -2534,9 +2563,20 @@ impl Block {
         picks: impl Iterator<Item = usize> + Clone,
     ) -> Option<Self> {
         let count = picks.clone().count();
+        Self::gather_with(schema, source, picks, count, count)
+    }
+
+    /// [`Self::gather`] of `count` rows, with room for `capacity`.
+    fn gather_with(
+        schema: u64,
+        source: Rows<'_>,
+        picks: impl Iterator<Item = usize> + Clone,
+        count: usize,
+        capacity: usize,
+    ) -> Option<Self> {
         let texts = Texts::of(source.schema);
         let bytes = source.picked_bytes(picks.clone(), texts.as_ref())?;
-        let mut block = Self::with_room(schema, count, count, bytes)?;
+        let mut block = Self::with_room(schema, count, capacity, bytes)?;
         if count != 0 {
             block.append_reserved(0, source, picks, texts.as_ref());
             block.fill_index(0);
@@ -2599,15 +2639,18 @@ impl Block {
         });
     }
 
-    /// Copy a whole collection, with room for `spare` more rows.
+    /// Copy a whole collection that is about to get `spare` more rows, and may
+    /// change again after that. The copy keeps the room of its source. Without
+    /// room, the next new row would move every row and hash every key again,
+    /// which takes several times as long as the copy.
     fn copy(rows: Rows<'_>, spare: usize) -> Option<Self> {
-        let capacity = rows.len.checked_add(spare)?;
-        let whole = !rows.nested && !rows.holds;
-        let bytes = if whole { rows.used } else { 0 };
-        let mut block = Self::with_room(rows.schema, rows.len, capacity, bytes)?;
         if rows.len == 0 {
-            return Some(block);
+            return Some(Self([0, 0]));
         }
+        let capacity = rows.room(rows.len.checked_add(spare)?)?;
+        let whole = !rows.nested && !rows.holds;
+        let bytes = if whole { rows.arena_room() } else { 0 };
+        let mut block = Self::with_room(rows.schema, rows.len, capacity, bytes)?;
         if !whole {
             if spare != 0 && !block.reserve(rows.payload().checked_mul(2)?) {
                 return None;
@@ -2822,10 +2865,9 @@ impl Block {
             return false;
         };
         if len == 0 && added != 0 {
-            // A sequence that grows once usually grows again.
             let texts = lanes(schema).any(|lane| matches!(lane.kind, STRING | BYTES));
-            let room = if texts { 64 } else { 0 };
-            let grown = Self::with_room(schema, added, added.max(4), room);
+            let room = if texts { FIRST_BYTES } else { 0 };
+            let grown = Self::with_room(schema, added, added.max(FIRST_ROWS), room);
             return grown.map(|grown| *self = grown).is_some();
         }
         if !self.reserve_rows(count, false) {
@@ -3567,7 +3609,10 @@ pub unsafe extern "C" fn nc_rows_change_v1(args: *const u64, out: *mut u64, _: *
     let found = table.find(key);
     let block = if insert == 0 {
         let kept = (0..table.len).filter(move |&row| Some(row) != found);
-        Block::gather(schema, table, kept)
+        let count = table.len - usize::from(found.is_some());
+        table
+            .room(count)
+            .and_then(|capacity| Block::gather_with(schema, table, kept, count, capacity))
     } else {
         Block::copy(table, found.is_none().into()).and_then(|mut block| {
             let row = block.place(schema, key)?;

@@ -30,6 +30,7 @@ mod sequence_i64_v1;
 #[path = "../../../../../runtime/native_cpu/utf8_v1.rs"]
 mod utf8_v1;
 use rows_v1::{Block, Cell, RUNE, STRING};
+mod room;
 mod shared;
 
 const WORDS: [&str; 9] = [
@@ -566,8 +567,7 @@ fn text_cases() -> Vec<Value> {
 #[test]
 fn sequences_copy_borrow_and_publish_independent_owners() {
     let run = |ty: &str, body: &str, layout: &[Leaf], end: &str| {
-        let source =
-            format!("{HEAD}main(s: String, xs: Seq String, k: Int) → {ty} ←\n  {body}\n");
+        let source = format!("{HEAD}main(s: String, xs: Seq String, k: Int) → {ty} ←\n  {body}\n");
         compare(
             &source,
             &["String", "Seq String", "Int"],
@@ -781,8 +781,7 @@ main(words: Seq String, at: Int) → ⟨a: Seq String ∥ b: Int⟩ ←
 /// and the last text is too long for the path of short ones.
 #[test]
 fn texts_replaced_in_place_are_released_after_every_refusal() {
-    let program =
-        "main(xs: Seq String, a: String, b: String) → ⟨a: Seq String ∥ b: Seq String⟩ ←
+    let program = "main(xs: Seq String, a: String, b: String) → ⟨a: Seq String ∥ b: Seq String⟩ ←
   kept ← map(x ↦ f\"{x}{a}\", xs)
   ⟨a: map(x ↦ text.replaceAll(x, a, b), kept) ∥ b: kept⟩
 ";
@@ -899,10 +898,12 @@ fn index(table: &Block, width: usize) -> &[u64] {
     if count == 0 {
         return &[];
     }
-    let slots = (count as usize * 2).next_power_of_two();
     unsafe {
-        let cells = (address as *const u64).add(6);
-        std::slice::from_raw_parts(cells.add(count as usize * width), slots)
+        let block = address as *const u64;
+        // The fifth word of a block is how many rows it has room for.
+        let capacity = block.add(4).read() as usize;
+        let slots = (capacity * 2).next_power_of_two();
+        std::slice::from_raw_parts(block.add(6 + capacity * width), slots)
     }
 }
 

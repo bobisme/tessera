@@ -533,6 +533,84 @@ main(n: Int) → Int ←
     );
 }
 
+/// The result of an entry for each size, and what it did to blocks of rows:
+/// rows moved to a larger one, keys hashed for an index, and bytes allocated.
+fn rebuilt(body: &str, sizes: &[i64]) -> Vec<[usize; 4]> {
+    let main = r#"
+fn main() {
+    for n in std::env::args().skip(1) {
+        let (mut out, mut failure) = ([0u64; 1], [0u64; 18]);
+        let (before, bytes) = (blocks::rebuilt(), blocks::traffic().1);
+        assert_eq!(invoke(n.parse().unwrap(), &mut out, &mut failure), 0, "{failure:?}");
+        let after = blocks::rebuilt();
+        let bytes = blocks::traffic().1 - bytes;
+        println!("{} {} {} {bytes}", out[0], after.0 - before.0, after.1 - before.1);
+        assert_eq!(blocks::counts().2, 0);
+    }
+}"#;
+    let (printed, ()) = fixture(body, main, sizes, |_| ());
+    let words = |line: &str| line.split(' ').map(|word| word.parse().unwrap()).collect();
+    let lines = printed.lines().map(words);
+    lines.map(|line: Vec<_>| line.try_into().unwrap()).collect()
+}
+
+/// An older map that only another path reads is copied for each update, but the
+/// copy has room. So the updates move no rows and hash only their own keys,
+/// except once for each doubling (bn-1halv).
+#[test]
+fn updates_of_a_copied_map_build_no_index_again() {
+    // Values of two words, updates of a map that one call copies and changes,
+    // and texts.
+    for (ty, update, keys) in [
+        ("Map Int (Int, Int)", "c.mapInsert(k, (k, k), m)", 1),
+        (
+            "Map Int Int",
+            "c.mapInsert(0 - k, 1, c.mapInsert(k + 1, k, m))",
+            2,
+        ),
+        (
+            "Map String String",
+            "c.mapInsert(f\"b{k}\", \"b\", c.mapInsert(f\"a{k}\", f\"{k}\", m))",
+            2,
+        ),
+    ] {
+        let body = format!(
+            "start : {ty} ← c.mapFromEntries([])
+step(m: {ty}, k: Int) → {ty} ←
+  next ← {update}
+  if length(next) > 1000000 then m else next
+main(n: Int) → Int ← length(fold(step, start, seq.range(1, n + 1)))
+"
+        );
+        let sizes = [500, 1000];
+        for (n, [length, moved, hashed, _]) in sizes.into_iter().zip(rebuilt(&body, &sizes)) {
+            let entries = keys * n as usize;
+            assert_eq!(length, entries, "{body}");
+            assert!(moved < 2 * entries, "{n}: {moved} moved\n{body}");
+            assert!(hashed < 5 * entries, "{n}: {hashed} hashed\n{body}");
+        }
+    }
+}
+
+/// A map that lost most of its entries is copied as a small one, although it
+/// keeps its block (bn-1halv).
+#[test]
+fn a_map_that_shrank_is_copied_as_a_small_one() {
+    let body = "start : Map Int (Int, Int) ← c.mapFromEntries([])
+main(n: Int) → Int ←
+  all ← fold((m, k) ↦ c.mapInsert(k, (k, k), m), start, seq.range(0, n))
+  left ← fold((m, k) ↦ c.mapRemove(k, m), all, seq.range(10, n))
+  fold((t, k) ↦ t + length(c.mapInsert(0 - k, (k, k), left)), 0, seq.range(1, n + 1)) + length(left)
+";
+    for n in [500, 2000] {
+        let [[length, _, _, bytes]] = rebuilt(body, &[n]).try_into().unwrap();
+        let n = n as usize;
+        assert_eq!(length, 11 * n + 10);
+        // A copy of 10 entries with room for as many takes less than 1.1 KB.
+        assert!(bytes < 1500 * n, "{n}: {bytes}");
+    }
+}
+
 /// Lower an entry and count its instructions, or return the refusal.
 fn lowered(source: &str) -> Result<usize, String> {
     let dir = tempfile::tempdir().unwrap();
