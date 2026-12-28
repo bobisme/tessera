@@ -1,3 +1,4 @@
+use crate::language::Language;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
@@ -12,13 +13,13 @@ pub fn has_main(text: &str) -> bool {
 /// takes a removed `name : Type` line above `name(x) ← …`, to reject it with
 /// the corrected definition. The linker still emits such lines for the typed
 /// frontends, so this must only see text a user wrote.
-pub fn has_interface(text: &str) -> bool {
+pub fn has_interface(text: &str, language: Language) -> bool {
     let scan = crate::source::scan(text);
     if text.lines().any(|line| separate_signature(line).is_some()) {
         return true;
     }
     // Only the linker turns ranges and `[..xs]` into calls.
-    if super::forms::used(text) || super::constants::used(text) {
+    if super::forms::used(text, language) || super::constants::used(text) {
         return true;
     }
     // Only the linker takes types out of a body.

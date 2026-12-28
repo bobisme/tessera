@@ -12,6 +12,7 @@
 //! and a recursive function that is stored, returned or passed to an unknown
 //! function is refused.
 use super::{Project, Resolved, Target, stdlib};
+use crate::language::Language;
 use crate::{
     composite::scalars::symbolic,
     roles::{self, Role},
@@ -78,7 +79,7 @@ struct Source {
 
 impl Source {
     fn new(file: &Resolved, text: String) -> Self {
-        let nodes = syntax_tree::parse(&text).nodes;
+        let nodes = syntax_tree::parse(&text, Language::of(file.module.edition)).nodes;
         let starts: Vec<_> = std::iter::once(0)
             .chain(text.match_indices('\n').map(|(at, _)| at + 1))
             .collect();

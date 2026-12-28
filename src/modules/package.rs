@@ -352,7 +352,7 @@ impl Workspace {
             lock_changes: vec![],
             entry: entry.to_owned(),
             root: root.clone(),
-            packages: BTreeMap::from([(root, super::stdlib::package())]),
+            packages: BTreeMap::from([(root, super::stdlib::package(super::stdlib::root()))]),
             observation_git: BTreeMap::new(),
         })
     }

@@ -42,7 +42,7 @@ pub fn load_with_overlays(
     let project = Project::package_from_overlays(workspace, overlays)?;
     for (file, snapshot) in expected {
         if project.files.get(&file).is_none_or(|source| {
-            source.snapshot != snapshot || source.package_root == super::stdlib::root()
+            source.snapshot != snapshot || super::stdlib::is_root(&source.package_root)
         }) {
             return Err(format!(
                 "staged source is outside the resolved review scope: {}",

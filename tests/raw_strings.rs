@@ -1,6 +1,7 @@
 //! `r"\d+"`: a string in which a backslash is an ordinary character
 //! (bn-177pz).
 use std::{fs, path::Path, process::Command};
+use tessera::language::Language;
 
 #[cfg(all(
     feature = "native-cranelift",
@@ -75,7 +76,10 @@ fn a_name_before_a_string_is_still_a_call() {
     let (ok, text) = on("run", source, "4");
     assert!(ok, "{text}");
     assert_eq!(text.trim(), "⟨result: (2, 4)⟩");
-    assert_eq!(tessera::format::format(source).unwrap(), source);
+    assert_eq!(
+        tessera::format::format(source, Language::Today).unwrap(),
+        source
+    );
 }
 
 #[test]
@@ -105,13 +109,16 @@ fn a_quote_inside_is_explained() {
             let expected = format!("p.tes:1:{}: {message}", start + at);
             assert!(text.contains(&expected), "{command} {literal}: {text}");
         }
-        let tree = tessera::syntax_tree::parse(&source);
+        let tree = tessera::syntax_tree::parse(&source, Language::Today);
         let mut problems = tree.problems.iter();
         assert!(
             problems.any(|p| p.message.starts_with(message)),
             "{literal}"
         );
-        assert!(tessera::format::format(&source).is_err(), "{literal}");
+        assert!(
+            tessera::format::format(&source, Language::Today).is_err(),
+            "{literal}"
+        );
     }
 }
 
@@ -189,16 +196,22 @@ property r"\w"
 #[test]
 fn fmt_keeps_them_byte_for_byte() {
     let source = "f(s)←match s\n  r\"\\  #\\\"→r\"a  \\\"  # note\n  _→g(r\"\\\",r\"b\")\n";
-    let formatted = tessera::format::format(source).unwrap();
+    let formatted = tessera::format::format(source, Language::Today).unwrap();
     assert_eq!(
         formatted,
         "f(s) ← match s\n  r\"\\  #\\\" → r\"a  \\\"  # note\n  _ → g(r\"\\\", r\"b\")\n"
     );
-    assert_eq!(tessera::format::format(&formatted).unwrap(), formatted);
-    let before = tessera::syntax_tree::parse(source);
+    assert_eq!(
+        tessera::format::format(&formatted, Language::Today).unwrap(),
+        formatted
+    );
+    let before = tessera::syntax_tree::parse(source, Language::Today);
     assert!(before.problems.is_empty(), "{:?}", before.problems);
-    assert!(before.equivalent(&tessera::syntax_tree::parse(&formatted)));
-    assert_eq!(tessera::format::format(PROGRAM).unwrap(), PROGRAM);
+    assert!(before.equivalent(&tessera::syntax_tree::parse(&formatted, Language::Today)));
+    assert_eq!(
+        tessera::format::format(PROGRAM, Language::Today).unwrap(),
+        PROGRAM
+    );
 }
 
 #[test]

@@ -25,6 +25,7 @@
 
 use crate::modules::local_types;
 use crate::{
+    language::Language,
     source::{self, Kind as Lex},
     syntax_tree::{self, NodeKind, Tree},
 };
@@ -374,15 +375,15 @@ fn constructors<'a>(lines: &[Vec<Token<'a>>]) -> Vec<Token<'a>> {
 }
 
 /// Every declared name in the file with its uses.
-pub fn symbols(source: &str) -> Vec<Symbol> {
-    analyze_typed(source, None).0
+pub fn symbols(source: &str, language: Language) -> Vec<Symbol> {
+    analyze_typed(source, language, None).0
 }
 
 /// Names a reader could write at a zero-based line and byte column: every
 /// global, plus the parameters, shape variables and earlier bindings of the
 /// enclosing declaration, parameters of enclosing lambdas, and index and arm
 /// names already open on the cursor's line. A later binding replaces an earlier one.
-pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
+pub fn visible(source: &str, language: Language, line: usize, col: usize) -> Vec<Symbol> {
     let lines: Vec<&str> = source.lines().collect();
     let top = |l: &str| l.starts_with(|c: char| !c.is_whitespace() && c != '#');
     let start = (0..=line.min(lines.len().saturating_sub(1)))
@@ -397,7 +398,7 @@ pub fn visible(source: &str, line: usize, col: usize) -> Vec<Symbol> {
     let erased = local_types::erase(source).text;
     let Names {
         symbols, lambdas, ..
-    } = analyze(&erased, None);
+    } = analyze(&erased, language, None);
     for s in symbols {
         let d = s.declaration;
         let inside = (start..end).contains(&d.line);
@@ -447,18 +448,21 @@ pub fn keywords() -> impl Iterator<Item = &'static str> {
 }
 
 /// Advisory diagnostics: confusable names keep distinct bindings.
-pub fn confusables(source: &str) -> Vec<(Span, String)> {
+pub fn confusables(source: &str, language: Language) -> Vec<(Span, String)> {
     let mut warnings = vec![];
-    analyze_typed(source, Some(&mut warnings));
+    analyze_typed(source, language, Some(&mut warnings));
     warnings.sort_by_key(|(span, _)| *span);
     warnings
 }
 
 /// The names of a file with its confusable declarations, from one parse. The
 /// text has no types in its bodies.
-pub(crate) fn with_confusables(source: &str) -> (Names<'_>, Vec<(Span, String)>) {
+pub(crate) fn with_confusables(
+    source: &str,
+    language: Language,
+) -> (Names<'_>, Vec<(Span, String)>) {
     let mut warnings = vec![];
-    let names = analyze(source, Some(&mut warnings));
+    let names = analyze(source, language, Some(&mut warnings));
     warnings.sort_by_key(|(span, _)| *span);
     (names, warnings)
 }
@@ -502,6 +506,7 @@ pub(crate) struct Names<'a> {
 /// inside bodies refer to names as signatures do.
 fn analyze_typed(
     source: &str,
+    language: Language,
     warnings: Option<&mut Vec<(Span, String)>>,
 ) -> (Vec<Symbol>, HashSet<String>) {
     let erased = local_types::erase(source);
@@ -510,7 +515,11 @@ fn analyze_typed(
         mut symbols,
         mut free,
         ..
-    } = analyze(&erased.text, warnings.is_some().then_some(&mut warned));
+    } = analyze(
+        &erased.text,
+        language,
+        warnings.is_some().then_some(&mut warned),
+    );
     let place = |span: &mut Span| {
         let start = erased.original(span.line, span.start);
         span.end = start + (span.end - span.start);
@@ -547,10 +556,14 @@ fn analyze_typed(
     (symbols, free)
 }
 
-fn analyze<'a>(source: &'a str, mut warnings: Option<&mut Vec<(Span, String)>>) -> Names<'a> {
+fn analyze<'a>(
+    source: &'a str,
+    language: Language,
+    mut warnings: Option<&mut Vec<(Span, String)>>,
+) -> Names<'a> {
     let scanned = source::scan(source);
     let toks = lex_tokens(source, 0, 0, &scanned.tokens);
-    let tree = syntax_tree::parse_scanned(source, scanned);
+    let tree = syntax_tree::parse_scanned(source, language, scanned);
     let lambdas = LambdaScopes::new(&tree);
     let blocks = blocks(&toks, &tree);
     let mut symbols: Vec<Symbol> = vec![];
@@ -729,13 +742,13 @@ fn resolve_sim<'a>(
 
 /// Line ranges of `sim` scenarios, whose harness names `main` and its own
 /// bindings in text as well as in code.
-pub fn scenario_lines(source: &str) -> Vec<std::ops::Range<usize>> {
+pub fn scenario_lines(source: &str, language: Language) -> Vec<std::ops::Range<usize>> {
     if !source.contains("sim") {
         return vec![];
     }
     let scanned = source::scan(source);
     let toks = lex_tokens(source, 0, 0, &scanned.tokens);
-    let tree = syntax_tree::parse_scanned(source, scanned);
+    let tree = syntax_tree::parse_scanned(source, language, scanned);
     blocks(&toks, &tree)
         .into_iter()
         .filter(|&(block, ..)| block == Block::Sim)
@@ -1450,8 +1463,8 @@ fn free_references(
 }
 
 /// The symbol declared or used at a zero-based line and byte column.
-pub fn at(source: &str, line: usize, col: usize) -> Option<Symbol> {
-    symbols(source)
+pub fn at(source: &str, language: Language, line: usize, col: usize) -> Option<Symbol> {
+    symbols(source, language)
         .into_iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
 }
@@ -1530,24 +1543,26 @@ fn edits_with(source: &str, symbol: &Symbol, new: &str, options: Options) -> Vec
 /// declaration any name refers to or the program's inferred types or plan.
 pub fn rename(
     source: &str,
+    language: Language,
     line: usize,
     col: usize,
     new: &str,
 ) -> Result<(Symbol, String), String> {
-    rename_with(source, line, col, new, Options::default())
+    rename_with(source, language, line, col, new, Options::default())
 }
 
 /// [`rename`] with [`Options`]. Returns the symbol and the new source; use
 /// [`edits_for`] for the edits themselves.
 pub fn rename_with(
     source: &str,
+    language: Language,
     line: usize,
     col: usize,
     new: &str,
     options: Options,
 ) -> Result<(Symbol, String), String> {
     source::validate(new)?;
-    let (all, free) = analyze_typed(source, None);
+    let (all, free) = analyze_typed(source, language, None);
     let symbol = all
         .iter()
         .find(|s| s.occurrences().iter().any(|sp| sp.contains(line, col)))
@@ -1568,7 +1583,7 @@ pub fn rename_with(
             symbol.name
         ));
     }
-    let scenarios = scenario_lines(source);
+    let scenarios = scenario_lines(source, language);
     if symbol
         .occurrences()
         .iter()
@@ -1603,7 +1618,7 @@ pub fn rename_with(
             symbol.name
         )
     };
-    if structure(&all) != structure(&symbols(&out)) {
+    if structure(&all) != structure(&symbols(&out, language)) {
         return Err(changed());
     }
     if let Some(before) = meaning(source)
@@ -1636,12 +1651,12 @@ mod tests {
     #[test]
     fn globals_skip_field_keys() {
         let (l, c) = find(STATS, "mean", 1);
-        let s = at(STATS, l, c).unwrap();
+        let s = at(STATS, Language::Today, l, c).unwrap();
         assert_eq!(s.kind, Kind::Definition);
         // Declaration, two calls in variance, one in stats; not the field key
         // or the comment.
         assert_eq!(s.occurrences().len(), 4);
-        let (out_sym, out) = rename(STATS, l, c, "average").unwrap();
+        let (out_sym, out) = rename(STATS, Language::Today, l, c, "average").unwrap();
         assert_eq!(out_sym.name, "mean");
         assert!(
             out.contains("stats(xs) ← ⟨mean: average(xs) ∥ variance: variance(xs)⟩"),
@@ -1654,12 +1669,12 @@ mod tests {
     #[test]
     fn locals_and_parameters() {
         let (l, c) = find(STATS, "xs", 0);
-        let s = at(STATS, l, c).unwrap();
+        let s = at(STATS, Language::Today, l, c).unwrap();
         assert_eq!((s.kind, s.occurrences().len()), (Kind::Parameter, 3));
         let (l, c) = find(STATS, "μ", 1);
-        let s = at(STATS, l, c).unwrap();
+        let s = at(STATS, Language::Today, l, c).unwrap();
         assert_eq!((s.kind, s.declaration.line), (Kind::Binding, 4));
-        let (_, out) = rename(STATS, l, c, "centre").unwrap();
+        let (_, out) = rename(STATS, Language::Today, l, c, "centre").unwrap();
         assert!(
             out.contains("centre ← mean(xs)") && out.contains("(xs - centre)²"),
             "{out}"
@@ -1669,34 +1684,40 @@ mod tests {
     #[test]
     fn shadowing_and_index_variables() {
         let src = "i ← sum\nf(xs) ←\n  i ← xs → sort\n  ⟨ a: ∑i,j (xs[i] - xs[j])²\n    b: i ⟩\n";
-        let s = at(src, 3, src.lines().nth(3).unwrap().find("[i]").unwrap() + 1).unwrap();
+        let s = at(
+            src,
+            Language::Today,
+            3,
+            src.lines().nth(3).unwrap().find("[i]").unwrap() + 1,
+        )
+        .unwrap();
         assert_eq!((s.kind, s.declaration.line), (Kind::Index, 3));
         assert_eq!(s.occurrences().len(), 2);
-        let local = at(src, 4, 7).unwrap();
+        let local = at(src, Language::Today, 4, 7).unwrap();
         assert_eq!((local.kind, local.declaration.line), (Kind::Binding, 2));
-        let global = at(src, 0, 0).unwrap();
+        let global = at(src, Language::Today, 0, 0).unwrap();
         assert!(global.references.is_empty());
     }
 
     #[test]
     fn signatures_and_scoped_contracts() {
         let src = "requires input length ≥ 3\nensures pick.result length = 3\npick(xs) ← xs → sort → take 3\nf(xs) ← pick(xs)\n";
-        let s = at(src, 2, 0).unwrap();
+        let s = at(src, Language::Today, 2, 0).unwrap();
         assert_eq!(s.occurrences().len(), 3);
         let src = "f : Vec Int n → Vec Int 3\npick(xs) ← xs → sort → take 3\nf(xs) ← pick(xs)\n";
-        let f = at(src, 2, 0).unwrap();
+        let f = at(src, Language::Today, 2, 0).unwrap();
         assert_eq!(f.occurrences().len(), 2);
-        let (_, out) = rename(src, 2, 0, "smallest").unwrap();
+        let (_, out) = rename(src, Language::Today, 2, 0, "smallest").unwrap();
         assert!(out.starts_with("smallest : Vec Int n"), "{out}");
     }
 
     #[test]
     fn keyword_arguments_and_brackets() {
         let src = "f(desc) ←\n  y ← desc → frequencies → keysByCount(desc) → take(3)\n  einsum_free ← y\n  einsum_free\n";
-        let s = at(src, 0, 2).unwrap();
+        let s = at(src, Language::Today, 0, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2);
         let src = "m : Matrix F64 n d × Vec F64 d → Vec F64 n\nm(ij, w) ← einsum[ij,j→i](ij, w)\n";
-        let s = at(src, 1, 2).unwrap();
+        let s = at(src, Language::Today, 1, 2).unwrap();
         assert_eq!(s.occurrences().len(), 2, "{s:?}");
     }
 
@@ -1713,13 +1734,13 @@ mod tests {
             if meaning(&src).is_none() {
                 continue;
             }
-            for s in symbols(&src) {
+            for s in symbols(&src, Language::Today) {
                 let d = s.declaration;
-                let (_, out) = rename(&src, d.line, d.start, "renamed_name")
+                let (_, out) = rename(&src, Language::Today, d.line, d.start, "renamed_name")
                     .unwrap_or_else(|e| panic!("{} {}: {e}", path.display(), s.name));
                 assert!(out.contains("renamed_name"));
                 assert!(
-                    !symbols(&out)
+                    !symbols(&out, Language::Today)
                         .iter()
                         .any(|t| t.name == s.name && t.kind == s.kind && t.declaration == d)
                 );
@@ -1741,7 +1762,7 @@ mod tests {
             let src = std::fs::read_to_string(&path).unwrap();
             let code = crate::source::strip(&src).unwrap();
             let mut reached = None;
-            let types = if crate::modules::has_interface(&code) {
+            let types = if crate::modules::has_interface(&code, Language::Today) {
                 // Read through the linker, and map back to authored lines.
                 let Ok(linked) = crate::modules::Project::load(&path).and_then(|p| p.link()) else {
                     continue;
@@ -1768,7 +1789,7 @@ mod tests {
                 continue;
             }
             let lines: Vec<&str> = src.lines().collect();
-            for s in symbols(&src) {
+            for s in symbols(&src, Language::Today) {
                 if reached
                     .as_ref()
                     .is_some_and(|lines| !lines.contains(&(s.declaration.line + 1)))
@@ -1783,7 +1804,7 @@ mod tests {
                         .iter()
                         .any(|c| line.contains(c));
                 let functional = s.kind == Kind::Parameter
-                    && symbols(&src).iter().any(|u| {
+                    && symbols(&src, Language::Today).iter().any(|u| {
                         u.declaration.line == s.declaration.line
                             && u.declaration.start > s.declaration.start
                             && u.kind == Kind::Parameter
@@ -1811,14 +1832,14 @@ mod tests {
     fn refusals() {
         let (l, c) = find(STATS, "μ", 0);
         for bad in ["sum", "xs", "variance", "2x", "a b"] {
-            assert!(rename(STATS, l, c, bad).is_err(), "{bad}");
+            assert!(rename(STATS, Language::Today, l, c, bad).is_err(), "{bad}");
         }
-        assert!(rename(STATS, 2, 0, "x").is_err());
+        assert!(rename(STATS, Language::Today, 2, 0, "x").is_err());
     }
 
     fn symbol(src: &str, needle: &str, nth: usize) -> Symbol {
         let (l, c) = find(src, needle, nth);
-        at(src, l, c).unwrap_or_else(|| panic!("no symbol at {needle} #{nth}"))
+        at(src, Language::Today, l, c).unwrap_or_else(|| panic!("no symbol at {needle} #{nth}"))
     }
 
     const SPREAD: &str = "use stats (mean as μ)\nuse stats as s\nuse super.basic (median)\n\n## Spread.\npub variance(xs: Vec F64 n)\n  → F64\n  spec\n    requires n > 0\n  ←\n    m ← μ(xs)  # μ \"here\"\n    note ← f\"{m} of {n} #\" + \"m n\"\n    s.total((xs - m)²) ÷ median(xs) + helper(xs)\n";
@@ -1830,7 +1851,13 @@ mod tests {
         let xs = symbol(SPREAD, "xs", 0);
         assert_eq!((xs.kind, xs.references.len()), (Kind::Parameter, 4));
         // The shape variable from the signature, in `spec` and interpolated.
-        let n = at(SPREAD, 5, "pub variance(xs: Vec F64 ".len()).unwrap();
+        let n = at(
+            SPREAD,
+            Language::Today,
+            5,
+            "pub variance(xs: Vec F64 ".len(),
+        )
+        .unwrap();
         assert_eq!(n.kind, Kind::Shape);
         assert_eq!(
             n.references.iter().map(|r| r.line).collect::<Vec<_>>(),
@@ -1842,7 +1869,7 @@ mod tests {
         let variance = symbol(SPREAD, "variance", 0);
         assert!(variance.public);
         assert!(
-            rename(SPREAD, 5, 4, "spread")
+            rename(SPREAD, Language::Today, 5, 4, "spread")
                 .unwrap_err()
                 .contains("public")
         );
@@ -1851,11 +1878,11 @@ mod tests {
     #[test]
     fn renaming_imports_adds_aliases() {
         let (l, c) = find(SPREAD, "μ", 0);
-        let (_, out) = rename(SPREAD, l, c, "avg").unwrap();
+        let (_, out) = rename(SPREAD, Language::Today, l, c, "avg").unwrap();
         assert!(out.starts_with("use stats (mean as avg)\n"), "{out}");
         assert!(out.contains("m ← avg(xs)  # μ \"here\""), "{out}");
         let (l, c) = find(SPREAD, "median", 0);
-        let (sym, out) = rename(SPREAD, l, c, "mid").unwrap();
+        let (sym, out) = rename(SPREAD, Language::Today, l, c, "mid").unwrap();
         assert!(out.contains("use super.basic (median as mid)\n"), "{out}");
         assert!(out.contains("÷ mid(xs)"), "{out}");
         // The LSP applies the same edits.
@@ -1863,7 +1890,7 @@ mod tests {
         assert_eq!(e[0].1, "median as mid");
         assert_eq!(e[1].1, "mid");
         let (l, c) = find(SPREAD, "s.total", 0);
-        let (_, out) = rename(SPREAD, l, c, "st").unwrap();
+        let (_, out) = rename(SPREAD, Language::Today, l, c, "st").unwrap();
         assert!(
             out.contains("use stats as st\n") && out.contains("st.total"),
             "{out}"
@@ -1873,9 +1900,9 @@ mod tests {
     #[test]
     fn renames_keep_names_from_elsewhere() {
         let (l, c) = find(SPREAD, "m ←", 0);
-        let err = rename(SPREAD, l, c, "helper").unwrap_err();
+        let err = rename(SPREAD, Language::Today, l, c, "helper").unwrap_err();
         assert!(err.contains("outside this file"), "{err}");
-        let (_, out) = rename(SPREAD, l, c, "center").unwrap();
+        let (_, out) = rename(SPREAD, Language::Today, l, c, "center").unwrap();
         assert!(out.contains("f\"{center} of {n} #\" + \"m n\""), "{out}");
         assert!(out.contains("((xs - center)²)"), "{out}");
     }
@@ -1890,11 +1917,11 @@ mod tests {
         assert_eq!((first.kind, first.references.len()), (Kind::Binding, 1));
         // `next` selects the standard operation, not the aliased import.
         assert!(symbol(SCENARIO, "replace)", 0).references.len() == 1);
-        let (_, out) = rename(SCENARIO, 0, 37, "swap").unwrap();
+        let (_, out) = rename(SCENARIO, Language::Today, 0, 37, "swap").unwrap();
         assert!(out.contains("next replaceFileAtomic(") && out.contains("← swap(path"));
         for needle in ["main(path", "first ←"] {
             let (l, c) = find(SCENARIO, needle, 0);
-            let err = rename(SCENARIO, l, c, "other").unwrap_err();
+            let err = rename(SCENARIO, Language::Today, l, c, "other").unwrap_err();
             assert!(err.contains("sim scenario"), "{err}");
         }
     }
@@ -1989,7 +2016,7 @@ f(x) ←
         assert_eq!(lines("a ← sum([y"), [5]);
         assert_eq!(lines("a ← sum([h"), [8]);
         let kinds = [(4, 6), (5, 4), (6, 10), (7, 4), (8, 2)].map(|(line, col)| {
-            let names = visible(source, line, col);
+            let names = visible(source, Language::Today, line, col);
             let a = names.into_iter().find(|s| s.name == "a").unwrap();
             (a.kind, a.declaration.line)
         });
@@ -2059,7 +2086,7 @@ f(x) ←
         assert_eq!(inner.references.len(), 1);
         let sibling = source.lines().nth(2).unwrap().rfind("offset").unwrap();
         assert_eq!(
-            visible(source, 2, sibling)
+            visible(source, Language::Today, 2, sibling)
                 .iter()
                 .find(|s| s.name == "offset")
                 .unwrap()
@@ -2067,7 +2094,7 @@ f(x) ←
             Kind::Definition
         );
         assert!(
-            visible(source, 4, 6)
+            visible(source, Language::Today, 4, 6)
                 .iter()
                 .any(|s| s.declaration == inner.declaration)
         );
@@ -2095,7 +2122,7 @@ f(groups) ←
     fn literals_are_not_names() {
         let src = "g(xs) ← \"xs#\" + 'x' + xs # xs\n";
         assert_eq!(symbol(src, "xs", 0).references.len(), 1);
-        let (_, out) = rename(src, 0, 2, "ys").unwrap();
+        let (_, out) = rename(src, Language::Today, 0, 2, "ys").unwrap();
         assert_eq!(out, "g(ys) ← \"xs#\" + 'x' + ys # xs\n");
     }
 }
@@ -2192,7 +2219,7 @@ mod tree_agreement {
         let mut checked = 0;
         for f in &files {
             let src = std::fs::read_to_string(f).unwrap();
-            let tree = syntax_tree::parse(&src);
+            let tree = syntax_tree::parse(&src, Language::Today);
             if !tree.problems.is_empty() {
                 continue;
             }
@@ -2201,8 +2228,8 @@ mod tree_agreement {
             declared(&tree, tree.root, &mut want);
             let lines: Vec<&str> = src.lines().collect();
             // The tree keeps a `sim` scenario or a test as one opaque declaration.
-            let scenarios = scenario_lines(&src);
-            let got: Vec<(Kind, Span)> = symbols(&src)
+            let scenarios = scenario_lines(&src, Language::Today);
+            let got: Vec<(Kind, Span)> = symbols(&src, Language::Today)
                 .iter()
                 .filter(|s| !scenarios.iter().any(|r| r.contains(&s.declaration.line)))
                 .filter(|s| !in_test(&lines, s.declaration.line))

@@ -175,7 +175,7 @@ impl<'a> Search<'a> {
                     from: target.clone(),
                     site: reference.site.clone(),
                 });
-                if self.package(&reference.target.module) == stdlib::root() {
+                if stdlib::is_root(self.package(&reference.target.module)) {
                     for effect in self.library(&reference.target) {
                         found.entry(effect).or_insert_with(|| path.clone());
                     }
@@ -194,7 +194,7 @@ impl<'a> Search<'a> {
         let last = self.package(&reference.target.module);
         for package in reference.through.iter().map(PathBuf::as_path).chain([last]) {
             let before = chain.last().map_or(owner, PathBuf::as_path);
-            if package != before && package != stdlib::root() {
+            if package != before && !stdlib::is_root(package) {
                 chain.push(package.to_owned());
             }
         }
@@ -221,14 +221,16 @@ pub(super) fn needs(
         project: &project,
         library: BTreeMap::new(),
     };
-    let std = stdlib::root();
     let mut found = BTreeSet::new();
-    let own = project.files.values().filter(|f| f.package_root != std);
+    let own = project
+        .files
+        .values()
+        .filter(|f| !stdlib::is_root(&f.package_root));
     for file in own {
         let named = file.references.values().flatten().map(|r| &r.target);
         let passed_on = file.bindings.values().filter(|binding| binding.public);
         for target in named.chain(passed_on.map(|binding| &binding.target)) {
-            if search.package(&target.module) != std {
+            if !stdlib::is_root(search.package(&target.module)) {
                 continue;
             }
             if target.definition.is_some() {
@@ -314,12 +316,11 @@ impl Project {
         case: Option<(&Path, &[Reference])>,
         used: &mut BTreeMap<(PathBuf, PathBuf), BTreeSet<&'static str>>,
     ) -> Result<(), String> {
-        let std = stdlib::root();
         if self
             .workspace
             .packages
             .keys()
-            .filter(|root| *root != std)
+            .filter(|root| !stdlib::is_root(root))
             .count()
             < 2
         {
@@ -333,7 +334,7 @@ impl Project {
         let mut refused: BTreeMap<(PathBuf, PathBuf), Refusal> = BTreeMap::new();
         let mut names: Vec<(Target, Reference)> = vec![];
         for target in reached {
-            if search.package(&target.module) != std {
+            if !stdlib::is_root(search.package(&target.module)) {
                 let references = search.references(target).iter().cloned();
                 names.extend(references.map(|reference| (target.clone(), reference)));
             }
@@ -355,7 +356,7 @@ impl Project {
                 from,
                 site: reference.site.clone(),
             };
-            let effects: Named = if search.package(&reference.target.module) == std {
+            let effects: Named = if stdlib::is_root(search.package(&reference.target.module)) {
                 let effects = search.library(&reference.target);
                 effects.into_iter().map(|effect| (effect, vec![])).collect()
             } else if let Some(known) = named.get(&reference.target) {
@@ -515,7 +516,7 @@ pub(super) fn passed_on(
             continue;
         };
         let root = &file.package_root;
-        if root != own && root != stdlib::root() && packages.last() != Some(root) {
+        if root != own && !stdlib::is_root(root) && packages.last() != Some(root) {
             packages.push(root.clone());
         }
     }

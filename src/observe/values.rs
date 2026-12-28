@@ -1,6 +1,6 @@
 //! Passive binding summaries from one checked integer interpreter build.
 use super::{CapturePolicy, Classification, Mode, Origins};
-use crate::{ExecutionFailure, Graph, RunOutput, Value, syntax_tree};
+use crate::{ExecutionFailure, Graph, RunOutput, Value, language::Language, modules, syntax_tree};
 use serde::Serialize;
 use std::{fmt, mem::size_of};
 
@@ -202,6 +202,8 @@ impl Capture {
         let mut initial = Vec::with_capacity(requests.len());
         let mut selected = Vec::with_capacity(requests.len());
         let erased = crate::modules::without_local_types(source);
+        // A source that stands alone.
+        let language = Language::of(modules::EDITION);
         let mut syntax = None;
         for (row, request) in requests.iter().enumerate() {
             let (owner, name) = request
@@ -232,7 +234,7 @@ impl Capture {
                 (None, None)
                     if !origins.expanded_definitions.contains(owner)
                         && declared(
-                            syntax.get_or_insert_with(|| syntax_tree::parse(&erased)),
+                            syntax.get_or_insert_with(|| syntax_tree::parse(&erased, language)),
                             owner,
                             name,
                         ) =>

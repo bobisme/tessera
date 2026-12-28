@@ -3,6 +3,7 @@ use serde_json::{Value, json};
 use std::{path::Path, time::Instant};
 use tessera::{
     Graph,
+    language::Language,
     modules::{Linked, Project, Workspace, has_main},
     preview::{Cache, RETAINED_LIMIT, Reuse},
 };
@@ -28,13 +29,18 @@ impl State {
 }
 
 impl Server {
-    fn preview_graph(&self, uri: &str, source: &str) -> Result<(Graph, Linked, String)> {
+    fn preview_graph(
+        &self,
+        uri: &str,
+        source: &str,
+        language: Language,
+    ) -> Result<(Graph, Linked, String)> {
         let mut snapshot = blake3::Hasher::new();
         snapshot.update(b"tessera.editor-preview/1\0");
         let path = modules::path(uri);
         let owned = path.as_deref().map(Workspace::owns_file).transpose()?;
         let linked = if super::module_syntax(source)
-            || tessera::modules::has_interface(source)
+            || tessera::modules::has_interface(source, language)
             || has_main(source)
             || owned == Some(true)
         {
@@ -106,7 +112,7 @@ impl Server {
         let expected = p.get("snapshot").map(|_| text(p, "snapshot")).transpose()?;
         let input = serde_json::from_value(p["input"].clone())
             .map_err(|_| Error::params("expected i64 input array"))?;
-        let (graph, linked, snapshot) = match self.preview_graph(uri, &doc.source) {
+        let (graph, linked, snapshot) = match self.preview_graph(uri, &doc.source, doc.language) {
             Ok(prepared) => prepared,
             Err(error) => {
                 if incremental {

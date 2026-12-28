@@ -1,6 +1,7 @@
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
+use tessera::language::Language;
 
 use tessera::{
     FailureClass,
@@ -309,9 +310,10 @@ main(x: Int, r: F64, s: F32) → ⟨bounded: Int[-8..8] ∥ real: F64 ∥ single
 fn optimized_cpu_preserves_lazy_if_and_strict_where() {
     let dir = tempfile::tempdir().unwrap();
     let source = include_str!("../examples/reciprocal-or-zero.tes");
-    let formatted = tessera::format::format(source).unwrap();
+    let formatted = tessera::format::format(source, Language::Today).unwrap();
     assert!(
-        tessera::syntax_tree::parse(source).equivalent(&tessera::syntax_tree::parse(&formatted))
+        tessera::syntax_tree::parse(source, Language::Today)
+            .equivalent(&tessera::syntax_tree::parse(&formatted, Language::Today))
     );
     let (file, executable) = build(dir.path(), source);
     let trace = run(tessera().arg("inspect").arg(&file), "0");

@@ -159,7 +159,7 @@ impl<'a> Inventory<'a> {
             declarations: BTreeMap::new(),
         };
         for (path, file) in &project.files {
-            if file.package_root == stdlib::root() {
+            if stdlib::is_root(&file.package_root) {
                 continue;
             }
             for def in &file.module.definitions {

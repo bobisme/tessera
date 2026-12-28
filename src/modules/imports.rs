@@ -3,7 +3,7 @@
 use super::{
     Fragment, Module, Selection, TestDeclarationId, forms, native, stdlib, syntax::parse_code,
 };
-use crate::{names, source};
+use crate::{language::Language, names, source};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -70,18 +70,18 @@ struct Missing {
 }
 
 /// Whether the file gives `name` a meaning anywhere, also as a record field.
-fn binds(text: &str, name: &str) -> bool {
+fn binds(text: &str, language: Language, name: &str) -> bool {
     let tokens = source::scan(text).tokens;
     let word = |token: &source::Token| &text[token.span.clone()];
     let mut pairs = tokens.windows(2);
     pairs.any(|pair| word(&pair[0]) == name && matches!(word(&pair[1]), ":" | "←" | "↦"))
-        || names::symbols(text).iter().any(|symbol| {
+        || names::symbols(text, language).iter().any(|symbol| {
             // In `x: json.Json` the module looks like a shape.
             symbol.name == name && symbol.kind != names::Kind::Shape
         })
 }
 
-fn missing(text: &str) -> Option<(Module, Missing)> {
+fn missing(text: &str, language: Language) -> Option<(Module, Missing)> {
     let file = Path::new("<source>");
     let (production, tests) = native::declarations(file, text).ok()?;
     let module = parse_code(file, &production, super::EDITION).ok()?;
@@ -102,7 +102,7 @@ fn missing(text: &str) -> Option<(Module, Missing)> {
         return None;
     }
     let erased = super::local_types::erase(&production).text;
-    let (scopes, _) = names::with_confusables(&erased);
+    let (scopes, _) = names::with_confusables(&erased, language);
     let mut used = vec![];
     for def in module.definitions.iter().filter(|d| !d.body.is_empty()) {
         used.extend(names::body_references(def, &scopes.lambdas));
@@ -134,7 +134,7 @@ fn missing(text: &str) -> Option<(Module, Missing)> {
             if stdlib::is_module(name)
                 && !opened.contains("std")
                 && !missing.modules.contains(name)
-                && !binds(text, name)
+                && !binds(text, language, name)
             {
                 missing.modules.insert(name.clone());
             }
@@ -155,12 +155,13 @@ fn missing(text: &str) -> Option<(Module, Missing)> {
 
 /// Add the imports that a module needs from the standard library. A name that
 /// several of its modules export is left for the author.
-pub(crate) fn add_missing(text: &str) -> Option<String> {
+pub(crate) fn add_missing(text: &str, language: Language) -> Option<String> {
     // The older frontends have a vocabulary of their own and no imports.
-    if !super::has_interface(text) && !super::has_main(text) && standalone(text) {
+    if !super::has_interface(text, language) && !super::has_main(text) && standalone(text, language)
+    {
         return None;
     }
-    let (module, missing) = missing(text)?;
+    let (module, missing) = missing(text, language)?;
     if missing.names.is_empty() && missing.modules.is_empty() {
         return None;
     }
@@ -215,8 +216,8 @@ pub(crate) fn add_missing(text: &str) -> Option<String> {
 }
 
 /// The names whose imports [`add_missing`] adds.
-pub(super) fn added(text: &str) -> BTreeSet<String> {
-    let names = add_missing(text).and_then(|_| missing(text));
+pub(super) fn added(text: &str, language: Language) -> BTreeSet<String> {
+    let names = add_missing(text, language).and_then(|_| missing(text, language));
     let Some((_, missing)) = names else {
         return BTreeSet::new();
     };
@@ -243,8 +244,8 @@ fn first_declaration(text: &str) -> usize {
 }
 
 /// Whether a file without module syntax already compiles on its own.
-fn standalone(text: &str) -> bool {
-    !forms::used(text)
+fn standalone(text: &str, language: Language) -> bool {
+    !forms::used(text, language)
         && (crate::parse(text).is_ok()
             || crate::composite::Program::parse(text).is_ok()
             || crate::types::describe(text).is_ok())
@@ -273,9 +274,14 @@ mod tests {
 
     #[test]
     fn the_standard_library_needs_no_import() {
-        for path in stdlib::modules() {
+        for path in stdlib::modules(stdlib::root()) {
             let text = stdlib::source(&path).unwrap();
-            assert_eq!(add_missing(text), None, "{}", path.display());
+            assert_eq!(
+                add_missing(text, Language::Today),
+                None,
+                "{}",
+                path.display()
+            );
         }
     }
 }

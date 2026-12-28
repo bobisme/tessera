@@ -1,13 +1,45 @@
 //! The toolchain owns these sources. Their URI-shaped identities cannot
 //! collide with the canonical, absolute paths of user packages.
 use super::{ChannelOp, CryptoOp, HostOp, NetworkOp, Package, ProcessOp, TaskOp, TimeOp};
+use crate::language::Language;
 use std::path::{Path, PathBuf};
 
 pub const EDITION: &str = "1";
 const ROOT: &str = concat!("tessera-std:/", env!("CARGO_PKG_VERSION"), "/1");
 
+/// The library of today. Where a file is known, ask [`root_for`] or [`is_root`]:
+/// a file calls the library in its own language.
 pub(super) fn root() -> &'static Path {
-    Path::new(ROOT)
+    root_for(Language::Today)
+}
+
+const LANGUAGES: [Language; 1] = [Language::Today];
+
+/// The library for the files of a language.
+pub(super) fn root_for(language: Language) -> &'static Path {
+    Path::new(match language {
+        Language::Today => ROOT,
+    })
+}
+
+/// The libraries, each in its own language.
+pub(super) fn roots() -> impl Iterator<Item = &'static Path> {
+    LANGUAGES.into_iter().map(root_for)
+}
+
+pub(super) fn is_root(root: &Path) -> bool {
+    roots().any(|library| library == root)
+}
+
+/// The library that a file is part of, and its place there.
+fn inside(file: &Path) -> Option<(&'static Path, &Path)> {
+    roots().find_map(|root| Some((root, file.strip_prefix(root).ok()?)))
+}
+
+/// What the tables below call a function of a library, by its file and name.
+fn known<'a>(file: &'a Path, name: &'a str) -> Option<(&'a str, &'a str)> {
+    let (_, file) = inside(file)?;
+    Some((file.to_str()?, name))
 }
 
 /// Functions whose signature says Int and that work on I64 as well. In a call
@@ -22,24 +54,24 @@ const EITHER_WHOLE: [(&str, &[&str]); 2] = [
 ];
 
 pub(super) fn takes_either_whole(file: &Path, name: &str) -> bool {
-    file.strip_prefix(root()).is_ok_and(|file| {
+    known(file, name).is_some_and(|(file, name)| {
         let mut modules = EITHER_WHOLE.iter();
-        modules.any(|(module, names)| file == Path::new(module) && names.contains(&name))
+        modules.any(|(module, names)| file == *module && names.contains(&name))
     })
 }
 
 /// Whether `file` is part of the standard library.
 pub(crate) fn in_library(file: &Path) -> bool {
-    file.starts_with(root())
+    inside(file).is_some()
 }
 
-pub(super) fn package() -> Package {
+pub(super) fn package(root: &Path) -> Package {
     Package {
         name: "std".into(),
         version: Some(env!("CARGO_PKG_VERSION").into()),
         edition: EDITION.into(),
-        source: root().into(),
-        library: Some(root().join("lib.tes")),
+        source: root.into(),
+        library: Some(root.join("lib.tes")),
         main: None,
         dependencies: Default::default(),
         grants: None,
@@ -140,7 +172,8 @@ const SOURCES: [(&str, &str, usize); 46] = [
 ];
 
 fn module(path: &Path) -> Option<&'static (&'static str, &'static str, usize)> {
-    let relative = path.strip_prefix(root()).ok()?.to_str()?;
+    let (_, relative) = inside(path)?;
+    let relative = relative.to_str()?;
     SOURCES.iter().find(|(name, ..)| *name == relative)
 }
 
@@ -148,8 +181,8 @@ pub fn source(path: &Path) -> Option<&'static str> {
     module(path).map(|(_, source, _)| *source)
 }
 
-pub(super) fn modules() -> impl Iterator<Item = PathBuf> {
-    SOURCES.iter().map(|(name, ..)| root().join(name))
+pub(super) fn modules(root: &Path) -> impl Iterator<Item = PathBuf> {
+    SOURCES.iter().map(move |(name, ..)| root.join(name))
 }
 
 pub(super) fn nominal_types(path: &Path) -> usize {
@@ -158,8 +191,7 @@ pub(super) fn nominal_types(path: &Path) -> usize {
 
 /// Is this `lib.tes`, which exports the other modules?
 pub(super) fn is_library(path: &Path) -> bool {
-    path.strip_prefix(root())
-        .is_ok_and(|file| file == Path::new("lib.tes"))
+    inside(path).is_some_and(|(_, file)| file == Path::new("lib.tes"))
 }
 
 /// Whether `use std.NAME` imports a module.
@@ -174,7 +206,7 @@ pub(super) fn is_module(name: &str) -> bool {
 /// What a module of the standard library calls a function that many know by
 /// another name.
 pub(super) fn known_as(file: &Path, name: &str) -> Option<&'static str> {
-    match (file.strip_prefix(root()).ok()?.to_str()?, name) {
+    match known(file, name)? {
         ("option.tes", "map") => Some("; std.option calls it 'mapSome'"),
         _ => None,
     }
@@ -221,7 +253,7 @@ pub(crate) fn std_alternative(name: &str) -> Option<String> {
 }
 
 pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
-    match file.strip_prefix(root()).ok().and_then(Path::to_str) {
+    match known(file, name).map(|(file, _)| file) {
         Some("text.tes") => matches!(
             name,
             "unicodeLower"
@@ -270,7 +302,7 @@ pub(super) fn private_primitive(file: &Path, name: &str) -> bool {
 
 /// Only toolchain-owned declarations can introduce these intrinsics.
 pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
-    match (file.strip_prefix(root()).ok()?.to_str()?, name) {
+    match known(file, name)? {
         ("fs.tes", "readText") => Some(HostOp::ReadText),
         ("fs.tes", "withFile") => Some(HostOp::WithFile),
         ("fs.tes", "readUpTo") => Some(HostOp::ReadUpTo),
@@ -307,12 +339,9 @@ pub(super) fn host_op(file: &Path, name: &str) -> Option<HostOp> {
 }
 
 pub(super) fn test_intrinsic(target: &super::Target) -> Option<&'static str> {
-    if target.module != root().join("test.tes") {
-        return None;
-    }
-    match target.definition.as_deref()? {
-        "assertNear" => Some("assertNear"),
-        "expectFailure" => Some("expectFailure"),
+    match known(&target.module, target.definition.as_deref()?)? {
+        ("test.tes", "assertNear") => Some("assertNear"),
+        ("test.tes", "expectFailure") => Some("expectFailure"),
         _ => None,
     }
 }
@@ -338,11 +367,11 @@ pub fn disk_path(edition: &Path, embedded: &Path) -> Option<PathBuf> {
     Some(edition.join(embedded.strip_prefix(root()).ok()?))
 }
 
-pub(super) fn local_file(relative: &Path) -> Option<PathBuf> {
+pub(super) fn local_file(root: &Path, relative: &Path) -> Option<PathBuf> {
     let path = if relative.as_os_str().is_empty() {
-        root().join("lib.tes")
+        root.join("lib.tes")
     } else {
-        root().join(relative).with_extension("tes")
+        root.join(relative).with_extension("tes")
     };
     source(&path).map(|_| path)
 }

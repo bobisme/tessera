@@ -41,6 +41,7 @@ pub use inference::spec::{
 };
 pub use inference::{Analysis, Safety, Suggestions};
 pub mod format;
+pub mod language;
 #[cfg(not(feature = "evaluator"))]
 pub mod lint;
 pub mod modules;

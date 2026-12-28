@@ -3,6 +3,7 @@
 pub(super) mod inputs;
 
 use super::{Fragment, Selection};
+use crate::language::Language;
 use crate::source::{self, Kind};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -93,7 +94,7 @@ pub(super) fn export_hint(name: &str) -> Option<String> {
 pub(super) fn rewrite(file: &Path, text: &str) -> String {
     // A type or constructor of the file itself has to be renamed by hand: F64
     // would change its meaning, or the tag that a codec writes.
-    if crate::names::symbols(text)
+    if crate::names::symbols(text, Language::Today)
         .iter()
         .any(|symbol| source::replaced(&symbol.name).is_some())
     {
@@ -141,7 +142,7 @@ fn names(text: &str, imports: &[super::Import]) -> Vec<(Range<usize>, String)> {
         .chain(text.match_indices('\n').map(|(at, _)| at + 1))
         .collect();
     let span = |at: &Fragment| lines[at.line] + at.start..lines[at.line] + at.end;
-    let symbols = crate::names::symbols(text);
+    let symbols = crate::names::symbols(text, Language::Today);
     let declared: BTreeSet<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
     let mut edits = vec![];
     // Local names of modules of the standard library, and the names that can

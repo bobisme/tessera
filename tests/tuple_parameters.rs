@@ -1,6 +1,7 @@
 //! A parameter of a named function can take a tuple apart, as in
 //! `dist((x, y)) ← …` (bn-2yb3d).
 use std::{fs, path::Path, process::Command};
+use tessera::language::Language;
 
 #[cfg(all(
     feature = "native-cranelift",
@@ -66,8 +67,11 @@ fn they_run() {
     );
     let (ok, text) = on(&["check", "p.tes", "--no-lean"], PROGRAM, "");
     assert!(ok, "{text}");
-    assert_eq!(tessera::format::format(PROGRAM).unwrap(), PROGRAM);
-    let tree = tessera::syntax_tree::parse(PROGRAM);
+    assert_eq!(
+        tessera::format::format(PROGRAM, Language::Today).unwrap(),
+        PROGRAM
+    );
+    let tree = tessera::syntax_tree::parse(PROGRAM, Language::Today);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
 }
 
@@ -181,7 +185,7 @@ main(n: Int) → Int ← size((Leaf, \"\"))
 #[test]
 fn names_resolve_to_the_pattern() {
     let source = "dist((x, (y, _)): (Int, (Int, n)), k: Int) → Int ← x + y + k\n";
-    let symbols = tessera::names::symbols(source);
+    let symbols = tessera::names::symbols(source, Language::Today);
     let names: Vec<_> = symbols
         .iter()
         .filter(|s| s.kind == tessera::names::Kind::Parameter)
@@ -190,7 +194,7 @@ fn names_resolve_to_the_pattern() {
     assert_eq!(names, [("x", 1), ("y", 1), ("k", 1)]);
 
     let source = "dist((x, y), k) ← x × x + y + k\nmain(xs) ← dist((sum(xs), length(xs)), 2)\n";
-    let (_, renamed) = tessera::names::rename(source, 0, 6, "width").unwrap();
+    let (_, renamed) = tessera::names::rename(source, Language::Today, 0, 6, "width").unwrap();
     assert_eq!(
         renamed,
         source
@@ -198,7 +202,7 @@ fn names_resolve_to_the_pattern() {
             .replace("x × x", "width × width")
     );
     let typed = "dist((x, y): (Int, Int)) → Int ← x + y\n";
-    let (_, renamed) = tessera::names::rename(typed, 0, 37, "a").unwrap();
+    let (_, renamed) = tessera::names::rename(typed, Language::Today, 0, 37, "a").unwrap();
     assert_eq!(renamed, "dist((a, y): (Int, Int)) → Int ← a + y\n");
 }
 

@@ -2,6 +2,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
 };
+use tessera::language::Language;
 use tessera::modules::{Project, Selection, Workspace, parse};
 
 fn cli(cwd: &Path, args: &[&str]) -> Result<String, String> {
@@ -20,9 +21,13 @@ fn cli(cwd: &Path, args: &[&str]) -> Result<String, String> {
 #[test]
 fn effects_suites_preserve_order_and_empty_bounds_across_formatting() {
     let text = "pub total(xs: Vec Int n)\n  → Int\n  effects\n  spec\n    requires length xs ≥ 1\n  ← sum(xs)\n";
-    let formatted = tessera::format::format(text).unwrap();
+    let formatted = tessera::format::format(text, Language::Today).unwrap();
     for source in [text, &formatted] {
-        assert!(tessera::syntax_tree::parse(source).problems.is_empty());
+        assert!(
+            tessera::syntax_tree::parse(source, Language::Today)
+                .problems
+                .is_empty()
+        );
         let module = tessera::modules::parse("example.tes", source).unwrap();
         let def = &module.definitions[0];
         assert_eq!(def.effects.as_deref(), Some([].as_slice()));
@@ -1545,7 +1550,7 @@ fn completions_share_resolved_holes_across_aliases_and_graph_edits() {
         original,
         &aliased,
         inlined,
-        &tessera::format::format(inlined).unwrap(),
+        &tessera::format::format(inlined, Language::Today).unwrap(),
     ] {
         fs::write(&source, program).unwrap();
         let report = analyze();
@@ -1787,10 +1792,10 @@ fn source_locations_and_contract_ownership() {
 #[test]
 fn format_module_layout() {
     let format = tessera::format::format;
-    assert_eq!(format(STATS).unwrap(), STATS);
+    assert_eq!(format(STATS, Language::Today).unwrap(), STATS);
     let source = "use stats(*)\npub f(a,b)\n    : Matrix F32 m k\n    × Matrix F32 k n\n    → Matrix F32 m n\n    spec\n        requires  k > 0\n        # permitted syntax, predicate support checked later\n        ensures custom(result)\n    ←\n        y←a@b\n        y\npub g(x):Int→Int←?\n";
-    let formatted = format(source).unwrap();
-    assert_eq!(format(&formatted).unwrap(), formatted);
+    let formatted = format(source, Language::Today).unwrap();
+    assert_eq!(format(&formatted, Language::Today).unwrap(), formatted);
     assert!(formatted.starts_with("use stats (*)\npub f(a, b)\n  : Matrix"));
     assert!(formatted.ends_with("  ←\n    y ← a @ b\n    y\npub g(x) : Int → Int ← ?\n"));
     let module = parse("m.tes", &formatted).unwrap();
@@ -1921,8 +1926,11 @@ fn opaque_exports_hide_constructors_and_reject_private_type_leaks() {
                pub opaque type UserId ← UserId(PrivateInt) | Reserved(PrivateInt)\n\
                pub make(x: Int) → UserId ← UserId(x)\n\
                pub same(x: UserId, y: UserId) → Bool ← x = y";
-    let formatted = tessera::format::format(api).unwrap();
-    assert_eq!(tessera::format::format(&formatted).unwrap(), formatted);
+    let formatted = tessera::format::format(api, Language::Today).unwrap();
+    assert_eq!(
+        tessera::format::format(&formatted, Language::Today).unwrap(),
+        formatted
+    );
     write_api(api);
     fs::write(root.join("input"), "42").unwrap();
     let exports = cli(root, &["exports", "ids.tes", "--expanded", "--json"]).unwrap();

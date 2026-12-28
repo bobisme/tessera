@@ -1,5 +1,6 @@
 //! Native test declarations are source data until a test runner lowers them.
 use super::{Fragment, Reference, Target};
+use crate::language::Language;
 use crate::source::{Kind, Token, scan};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -64,10 +65,11 @@ pub struct TestDeclaration {
 impl TestDeclaration {
     /// Whether the body or a row may have a syntax error, a line that is no
     /// statement, or no assertion. A compiler has to confirm it.
-    pub(crate) fn suspect(&self) -> bool {
-        let row = |part: &Fragment| super::forms::malformed(std::slice::from_ref(part), true);
+    pub(crate) fn suspect(&self, language: Language) -> bool {
+        let row =
+            |part: &Fragment| super::forms::malformed(std::slice::from_ref(part), language, true);
         if (self.rows.iter()).any(|r| row(&r.arguments) || row(&r.expected))
-            || super::forms::malformed(&self.body, false)
+            || super::forms::malformed(&self.body, language, false)
         {
             return true;
         }

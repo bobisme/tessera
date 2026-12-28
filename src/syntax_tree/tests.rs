@@ -1,5 +1,9 @@
 use super::*;
 
+fn parse(text: &str) -> Tree<'_> {
+    super::parse(text, Language::Today)
+}
+
 fn clean(source: &str) -> Tree<'_> {
     let tree = parse(source);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
@@ -196,7 +200,10 @@ fn axis_labels_and_dimension_products_parse() {
     ] {
         let tree = parse(source);
         assert!(tree.problems.is_empty(), "{source}: {:?}", tree.problems);
-        assert_eq!(crate::format::format(source).unwrap(), source);
+        assert_eq!(
+            crate::format::format(source, Language::Today).unwrap(),
+            source
+        );
     }
 }
 

@@ -1,6 +1,7 @@
 //! `limit ← 100` at top level is a value, and `total ← sum` a function
 //! (bn-3gtxq).
 use std::{fs, path::Path, process::Command};
+use tessera::language::Language;
 
 #[cfg(all(
     feature = "native-cranelift",
@@ -81,8 +82,11 @@ fn they_are_values() {
     assert!(!ok && text.contains("division by zero"), "{text}");
     let (ok, text) = on(&["check", "p.tes", "--no-lean"], PROGRAM, "");
     assert!(ok, "{text}");
-    assert_eq!(tessera::format::format(PROGRAM).unwrap(), PROGRAM);
-    let tree = tessera::syntax_tree::parse(PROGRAM);
+    assert_eq!(
+        tessera::format::format(PROGRAM, Language::Today).unwrap(),
+        PROGRAM
+    );
+    let tree = tessera::syntax_tree::parse(PROGRAM, Language::Today);
     assert!(tree.problems.is_empty(), "{:?}", tree.problems);
 }
 

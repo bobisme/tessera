@@ -5,6 +5,7 @@ use std::{
     path::Path,
     process::{Command, Output, Stdio},
 };
+use tessera::language::Language;
 use tessera::modules::Project;
 
 const SOURCE: &str = include_str!("fixtures/codec_record.tes");
@@ -52,7 +53,11 @@ fn executes_ordered_codecs_under_type_and_local_renaming() {
     )
     .unwrap();
     let expected: Value = serde_json::from_str(INPUT).unwrap();
-    let formatted = tessera::format::format(&SOURCE.replace("  codec 3", "    codec   3")).unwrap();
+    let formatted = tessera::format::format(
+        &SOURCE.replace("  codec 3", "    codec   3"),
+        Language::Today,
+    )
+    .unwrap();
     assert!(formatted.contains("\n  codec 3\n"), "{formatted}");
     Project::from_stdin(formatted).unwrap();
     for path in [&lib, &renamed] {

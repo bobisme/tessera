@@ -1,6 +1,7 @@
 //! Definitions that combined functions without naming their input, such as
 //! `mean ← sum ÷ length`, and `where(test, a, b)` (bn-ym6f9). Both are refused.
 //! This writes them as they are written now, from the syntax alone.
+use crate::language::Language;
 use crate::syntax_tree::{self, NodeId, NodeKind, Tree};
 use std::{collections::BTreeSet, ops::Range, path::Path};
 
@@ -12,7 +13,7 @@ pub(super) fn rewrite(text: &str) -> String {
     let named = named_inputs(text, None).map_or_else(|| text.to_owned(), |(text, _)| text);
     // From the inside out: an edit can stand in the arguments of another.
     let mut text = named;
-    while let Some(edits) = conditional(&syntax_tree::parse(&text)) {
+    while let Some(edits) = conditional(&syntax_tree::parse(&text, Language::Today)) {
         text = super::apply(&text, edits);
     }
     text
@@ -77,7 +78,7 @@ fn library_functions(text: &str) -> BTreeSet<String> {
 /// Name the inputs, of all definitions or of one. This also gives the place of
 /// the last one that changed.
 fn named_inputs(text: &str, only: Option<&str>) -> Option<(String, usize)> {
-    let tree = syntax_tree::parse(text);
+    let tree = syntax_tree::parse(text, Language::Today);
     if !tree.problems.is_empty() {
         return None;
     }

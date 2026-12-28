@@ -4,6 +4,7 @@
 //! definition, so a user's own `range` or `append` cannot take its place.
 use super::{Fragment, Reference, Target, stdlib};
 use crate::{
+    language::Language,
     source,
     syntax_tree::{self, LONE_SPREAD, NodeId, NodeKind, PLAIN_RANGE, Tree},
 };
@@ -27,9 +28,9 @@ pub(super) fn module() -> PathBuf {
 
 /// Whether the text has one of these forms, or a `..` that needs a message.
 /// Patterns and types use `..` too.
-pub(super) fn used(text: &str) -> bool {
+pub(super) fn used(text: &str, language: Language) -> bool {
     text.contains("..") && {
-        let tree = syntax_tree::parse(text);
+        let tree = syntax_tree::parse(text, language);
         let spread = |node: &syntax_tree::Node| node.kind == NodeKind::Spread;
         source::scan(text)
             .tokens
@@ -60,6 +61,7 @@ pub(super) fn of_tree(tree: &Tree<'_>) -> Result<Vec<Reference>, (Fragment, Stri
 /// `arguments`, the arguments or the result of a table row.
 pub(super) fn of_parts(
     parts: &[Fragment],
+    language: Language,
     arguments: bool,
 ) -> Result<Vec<Reference>, (Fragment, String)> {
     if !parts.iter().any(|part| part.text.contains("..")) {
@@ -68,14 +70,17 @@ pub(super) fn of_parts(
     let Some((text, base)) = definition(parts, arguments) else {
         return Ok(vec![]);
     };
-    find(&syntax_tree::parse_clauses(&text), base)
+    find(&syntax_tree::parse_clauses(&text, language), base)
 }
 
 /// Whether the shared tree cannot read these parts. It misses rules that only
 /// the evaluators have, and may refuse what one of them accepts.
-pub(super) fn malformed(parts: &[Fragment], arguments: bool) -> bool {
-    definition(parts, arguments)
-        .is_some_and(|(text, _)| !syntax_tree::parse_clauses(&text).problems.is_empty())
+pub(super) fn malformed(parts: &[Fragment], language: Language, arguments: bool) -> bool {
+    definition(parts, arguments).is_some_and(|(text, _)| {
+        !syntax_tree::parse_clauses(&text, language)
+            .problems
+            .is_empty()
+    })
 }
 
 /// A definition with these parts, and the line of the file where it starts.

@@ -1,4 +1,5 @@
 //! Portable public cases for deterministic graph and native property runs.
+use crate::language::Language;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
@@ -83,7 +84,9 @@ impl PublicSource {
         }
         let source = fs::read_to_string(&path).map_err(|_| "could not read case source file")?;
         let production = modules::production_source(&source);
-        let entry = if modules::has_main(&production) || modules::has_interface(&production) {
+        let entry = if modules::has_main(&production)
+            || modules::has_interface(&production, Language::of(modules::EDITION))
+        {
             Entry::Main
         } else {
             Entry::Legacy

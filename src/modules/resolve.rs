@@ -3,6 +3,7 @@ use super::{
     TestDeclarationId, Workspace, errors::Errors, forms, native, package::source_file, stdlib,
     syntax::parse_production,
 };
+use crate::language::Language;
 use crate::source;
 use serde::Serialize;
 use std::{
@@ -69,8 +70,8 @@ impl Warning {
     }
 }
 
-pub fn prelude_warnings(text: &str) -> Vec<Warning> {
-    shadowing(&crate::names::symbols(text))
+pub fn prelude_warnings(text: &str, language: Language) -> Vec<Warning> {
+    shadowing(&crate::names::symbols(text, language))
 }
 
 /// The first use of a planned type that the program does not declare, with its
@@ -314,7 +315,7 @@ impl Resolved {
                     .map(str::to_owned)
                     .or_else(|| {
                         super::renames::export_hint(name)
-                            .filter(|_| self.package_root == stdlib::root())
+                            .filter(|_| stdlib::is_root(&self.package_root))
                     })
                     .unwrap_or_default()
             )),
@@ -378,6 +379,11 @@ impl Project {
         Self::from_overlays(workspace, BTreeMap::from([(entry, source)]))
     }
 
+    /// The language of a loaded file.
+    pub(crate) fn language(&self, file: &Path) -> Language {
+        Language::of(self.files[file].module.edition)
+    }
+
     /// Load a source only to see what it is or how it fails.
     pub(super) fn trial(source: String) -> Result<Self, String> {
         Self::restricted(source, true)
@@ -420,7 +426,7 @@ impl Project {
         let mut files = self
             .files
             .iter()
-            .filter(|(_, resolved)| resolved.package_root != stdlib::root())
+            .filter(|(_, resolved)| !stdlib::is_root(&resolved.package_root))
             .collect::<Vec<_>>();
         files.sort_by_cached_key(|(path, _)| match path.strip_prefix(src) {
             Ok(relative) => (
@@ -529,7 +535,7 @@ impl Project {
         let entry = project.workspace.entry.clone();
         let package = &project.workspace.packages[&root];
         if package.version.is_some()
-            && root != stdlib::root()
+            && !stdlib::is_root(&root)
             && Some(&entry) != package.library.as_ref()
             && Some(&entry) != package.main.as_ref()
         {
@@ -865,9 +871,9 @@ impl Project {
             if !errors.is_empty() {
                 let text = project.overlays.get(&file).map_or("", String::as_str);
                 let Some(collect) = &mut collect else {
-                    return Err(errors.finish(text));
+                    return Err(errors.finish(text, project.language(&file)));
                 };
-                let (found, formatter) = errors.parts(text);
+                let (found, formatter) = errors.parts(text, project.language(&file));
                 collect.found.extend(found);
                 collect.formatter = collect.formatter.take().or(formatter);
             }
@@ -917,8 +923,9 @@ impl Project {
                 (file, blake3::hash(text.as_bytes()))
             })
             .collect();
-        let std = stdlib::root();
         sources.extend(deferred.iter().map(|(path, snapshot)| {
+            let mut libraries = self.libraries().into_iter();
+            let std = libraries.find(|std| path.starts_with(std)).unwrap();
             let package = &self.workspace.packages[std];
             (
                 roots.len(),
@@ -1010,7 +1017,7 @@ impl Project {
         parts: &[Fragment],
         arguments: bool,
     ) -> Result<Vec<Reference>, String> {
-        let forms = forms::of_parts(parts, arguments)
+        let forms = forms::of_parts(parts, self.language(file), arguments)
             .map_err(|(at, why)| format!("{}: {why}", location(file, &at)))?;
         if !forms.is_empty() {
             self.load_forms(file, &mut vec![])?;
@@ -1031,7 +1038,7 @@ impl Project {
         self.workspace
             .packages
             .entry(std.to_owned())
-            .or_insert_with(stdlib::package);
+            .or_insert_with(|| stdlib::package(std));
         // As for an import, any use of the library counts as a use of it all.
         if !file.starts_with(std) {
             self.visit(std, &std.join("lib.tes"), false, stack)?;
@@ -1138,7 +1145,7 @@ impl Project {
                     self.workspace
                         .packages
                         .entry(std.to_owned())
-                        .or_insert_with(stdlib::package);
+                        .or_insert_with(|| stdlib::package(std));
                     self.package_import(std, import, &mut vec![])
                 }
                 _ => return Err(line),
@@ -1169,7 +1176,7 @@ impl Project {
         }
         stack.push(file.to_owned());
         // An editor buffer may replace a toolchain source while it is edited.
-        let text = if root == stdlib::root() && !self.overlays.contains_key(file) {
+        let text = if stdlib::is_root(root) && !self.overlays.contains_key(file) {
             stdlib::source(file)
                 .ok_or_else(|| format!("unknown toolchain source {}", file.display()))?
                 .to_owned()
@@ -1182,17 +1189,18 @@ impl Project {
         // To find what the formatter adds can start a trial of its own.
         let hinted = if self.trial { "" } else { &text };
         let edition = &self.workspace.packages[root].edition;
+        let language = Language::of(edition);
         let production = super::production_source(&text);
         let mut errors = Errors::default();
         let (module, production) = match super::syntax::parse_code(file, &production, edition) {
             Ok(module) => (module, production),
             Err(first) => match errors.recover(file, &production, edition, first) {
                 Some((module, rest)) => (module, rest.into()),
-                None => return Err(errors.finish(hinted)),
+                None => return Err(errors.finish(hinted, language)),
             },
         };
         let erased = super::local_types::erase(&production).text;
-        let (names, confusables) = crate::names::with_confusables(&erased);
+        let (names, confusables) = crate::names::with_confusables(&erased, language);
         let long = |problem: &&source::Problem| problem.message == crate::syntax_tree::TOO_LONG;
         for problem in names.tree.problems.iter().filter(long) {
             let (line, column) = (problem.line + 1, problem.column + 1);
@@ -1212,7 +1220,7 @@ impl Project {
             recursive: vec![],
             codecs: BTreeMap::new(),
             // Nobody who reads a warning can change the library.
-            warnings: if root == stdlib::root() {
+            warnings: if stdlib::is_root(root) {
                 vec![]
             } else {
                 shadowing(&names.symbols)
@@ -1245,7 +1253,7 @@ impl Project {
                         return Err(error);
                     }
                     errors.push(super::errors::separate(&error).0.swap_remove(0));
-                    return Err(errors.finish(hinted));
+                    return Err(errors.finish(hinted, language));
                 }
                 Err(error) => {
                     errors.push(format!("{}: {error}", location(file, &import.path[0])));
@@ -1262,7 +1270,7 @@ impl Project {
             for (site, binding) in entries.entries {
                 // A package may add a function at any time, so what comes in
                 // with `(*)` never takes the place of a built-in name.
-                if root != stdlib::root() && all && PRELUDE.contains(&site.text.as_str()) {
+                if !stdlib::is_root(root) && all && PRELUDE.contains(&site.text.as_str()) {
                     errors.push(format!(
                         "{}: import '{}' from {} conflicts with an edition {} prelude name; import the names that you use, as in '({})', and this one comes before the built-in one",
                         location(file, &site),
@@ -1304,7 +1312,11 @@ impl Project {
         let mut forms = found(forms::of_tree(&names.tree));
         let clauses = resolved.module.definitions.iter().flat_map(|d| &d.clauses);
         for clause in clauses {
-            forms.extend(found(forms::of_parts(std::slice::from_ref(clause), false)));
+            forms.extend(found(forms::of_parts(
+                std::slice::from_ref(clause),
+                names.tree.language,
+                false,
+            )));
         }
         if !forms.is_empty() {
             self.load_forms(file, stack)?;
@@ -1352,7 +1364,7 @@ impl Project {
             resolved.references.insert(def.name.text.clone(), refs);
         }
         if !errors.is_empty() {
-            return Err(errors.finish(hinted));
+            return Err(errors.finish(hinted, language));
         }
         if let Err(cycle) = resolved.dependency_order() {
             self.admit_recursion(&mut resolved, &erased, &cycle)?;
@@ -1537,11 +1549,11 @@ impl Project {
         let path = &import.path;
         let first = &path[0].text;
         if first == "std" {
-            let std = stdlib::root();
+            let std = stdlib::root_for(Language::of(&self.workspace.packages[root].edition));
             self.workspace
                 .packages
                 .entry(std.to_owned())
-                .or_insert_with(stdlib::package);
+                .or_insert_with(|| stdlib::package(std));
             return self.package_import(std, import, stack);
         }
         let package = &self.workspace.packages[root];
@@ -1603,8 +1615,8 @@ impl Project {
             }
             here.push(&part.text);
         }
-        let found = if root == stdlib::root() {
-            stdlib::local_file(&here)
+        let found = if stdlib::is_root(root) {
+            stdlib::local_file(root, &here)
         } else {
             local_file(root, src, &here)?
         };
@@ -1633,7 +1645,7 @@ impl Project {
             .clone()
             .ok_or("missing dependency library")?;
         self.visit(root, &current, false, stack)?;
-        if root == stdlib::root() && !self.whole_std {
+        if stdlib::is_root(root) && !self.whole_std {
             self.load_std(&current, import, stack)?;
         }
         self.select_from(&current, import)
@@ -1666,8 +1678,9 @@ impl Project {
             (None, Selection::Namespace(_) | Selection::All) => bindings.values().collect(),
         };
         let modules: Vec<_> = selected.iter().map(|b| b.target.module.clone()).collect();
+        let std = self.files[library].package_root.clone();
         for module in modules {
-            self.visit(stdlib::root(), &module, false, stack)?;
+            self.visit(&std, &module, false, stack)?;
         }
         Ok(())
     }
@@ -1675,9 +1688,9 @@ impl Project {
     /// Load the rest of the standard library if any of it is in use, for a
     /// report that lists every module.
     pub fn load_whole_std(&mut self) -> Result<(), String> {
-        if self.files.keys().any(|file| stdlib::is_library(file)) {
-            for module in stdlib::modules() {
-                self.visit(stdlib::root(), &module, false, &mut vec![])?;
+        for std in self.libraries() {
+            for module in stdlib::modules(std) {
+                self.visit(std, &module, false, &mut vec![])?;
             }
         }
         Ok(())
@@ -1685,8 +1698,14 @@ impl Project {
 
     /// Modules of the standard library in use that are not loaded.
     pub(super) fn deferred_std(&self) -> impl Iterator<Item = PathBuf> {
-        let used = self.files.keys().any(|file| stdlib::is_library(file));
-        stdlib::modules().filter(move |file| used && !self.files.contains_key(file))
+        let modules = self.libraries().into_iter().flat_map(stdlib::modules);
+        modules.filter(|file| !self.files.contains_key(file))
+    }
+
+    /// The standard libraries in use, one for each language in the program.
+    fn libraries(&self) -> Vec<&'static Path> {
+        let used = |root: &&Path| self.files.contains_key(&root.join("lib.tes"));
+        stdlib::roots().filter(used).collect()
     }
 
     fn select_from(&self, entry: &Path, import: &Import) -> Result<SelectionResult, String> {
@@ -1906,7 +1925,7 @@ mod tests {
             }
         }
         on_disk.sort();
-        let mut listed: Vec<_> = stdlib::modules().collect();
+        let mut listed: Vec<_> = stdlib::modules(stdlib::root()).collect();
         listed.sort();
         assert_eq!(listed, on_disk);
         // `lib.tes` reaches every module, so an identity covers all of them.
@@ -1956,7 +1975,7 @@ mod tests {
         }
         for imports in ["use std as s", "use std (*)", "pub use std as s"] {
             let project = load(&format!("{imports}{main}"), false);
-            let all = stdlib::modules().count();
+            let all = stdlib::modules(stdlib::root()).count();
             assert_eq!(std_modules(&project).len(), all, "{imports}");
         }
     }
@@ -1990,7 +2009,10 @@ mod tests {
             false,
         );
         project.load_whole_std().unwrap();
-        assert_eq!(std_modules(&project).len(), stdlib::modules().count());
+        assert_eq!(
+            std_modules(&project).len(),
+            stdlib::modules(stdlib::root()).count()
+        );
         let mut project = load("main(x: Int) → Int ← x\n", false);
         project.load_whole_std().unwrap();
         assert!(std_modules(&project).is_empty());

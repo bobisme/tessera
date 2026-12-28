@@ -88,7 +88,7 @@ impl Diagnostics {
 fn warnings(inv: &Inventory<'_>) -> Vec<Diagnostic> {
     let mut out = vec![];
     for (file, resolved) in &inv.project.files {
-        if resolved.package_root == crate::modules::stdlib::root() {
+        if crate::modules::stdlib::is_root(&resolved.package_root) {
             continue;
         }
         out.extend(resolved.warnings.iter().map(|warning| Diagnostic {

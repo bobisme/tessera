@@ -1,4 +1,5 @@
 //! Source-linked presentations and reviewed edits of the integer graph.
+use crate::language::Language;
 use crate::{
     Graph, Op,
     inference::LengthStatus,
@@ -32,7 +33,7 @@ struct ModuleEntry {
 
 impl RevisionView {
     fn parse(source: &str) -> Result<Self, String> {
-        if !modules::has_interface(source) {
+        if !modules::has_interface(source, Language::of(modules::EDITION)) {
             let graph = crate::parse_graph(source, None, Some(Default::default()))?;
             let dictionary = Dictionary::for_revision(&graph, source)?;
             return Ok(Self {

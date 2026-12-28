@@ -13,6 +13,8 @@
 //! they are only trimmed and have runs of blanks collapsed. Comment text is
 //! kept verbatim.
 
+use crate::language::Language;
+
 const OPENERS: [&str; 4] = ["(", "[", "⟨", "{"];
 const CLOSERS: [&str; 4] = [")", "]", "⟩", "}"];
 
@@ -198,26 +200,29 @@ fn delimiter_depth(mut depth: usize, tokens: &[(&str, bool)]) -> usize {
 
 /// Format a file as `tessera fmt` and an editor do: add the imports it needs
 /// from the standard library, then lay it out.
-pub fn format_file(source: &str) -> Result<String, String> {
-    match crate::modules::imports::add_missing(source) {
-        Some(imported) => format(&imported),
-        None => format(source),
+pub fn format_file(source: &str, language: Language) -> Result<String, String> {
+    match crate::modules::imports::add_missing(source, language) {
+        Some(imported) => format(&imported, language),
+        None => format(source, language),
     }
 }
 
 /// The tree of a text, which was scanned with the types inside its bodies.
 fn tree<'a>(
     erased: &'a std::borrow::Cow<'_, str>,
+    language: Language,
     scanned: crate::source::Scan,
 ) -> crate::syntax_tree::Tree<'a> {
     match erased {
-        std::borrow::Cow::Borrowed(_) => crate::syntax_tree::parse_scanned(erased, scanned),
-        std::borrow::Cow::Owned(_) => crate::syntax_tree::parse(erased),
+        std::borrow::Cow::Borrowed(_) => {
+            crate::syntax_tree::parse_scanned(erased, language, scanned)
+        }
+        std::borrow::Cow::Owned(_) => crate::syntax_tree::parse(erased, language),
     }
 }
 
 /// Lay out a whole file, returning an error if the rewrite cannot be verified.
-pub fn format(source: &str) -> Result<String, String> {
+pub fn format(source: &str, language: Language) -> Result<String, String> {
     let scanned = crate::source::scan(source);
     crate::source::check(&scanned)?;
     crate::source::split(source)?;
@@ -229,7 +234,7 @@ pub fn format(source: &str) -> Result<String, String> {
         let (line, column) = (problem.line + 1, problem.column + 1);
         return Err(format!("line {line}:{column}: {}", problem.message));
     }
-    let original = tree(&erased.text, scanned);
+    let original = tree(&erased.text, language, scanned);
     let layout = original.problems.is_empty().then(|| suite_layout(&lines));
     let out = render(source, &lines, layout.as_deref());
     let formatted_scan = crate::source::scan(&out);
@@ -239,7 +244,7 @@ pub fn format(source: &str) -> Result<String, String> {
         crate::syntax_tree::compound_symbols(&out, formatted_scan.tokens.clone());
     let formatted_lines = self::lines(&out, &formatted_tokens);
     let erased = crate::modules::without_local_types(&out);
-    let formatted = tree(&erased, formatted_scan);
+    let formatted = tree(&erased, language, formatted_scan);
     verify(&original, &formatted, &lines, &formatted_lines)?;
     let formatted_layout = formatted
         .problems
@@ -582,13 +587,13 @@ fn verify(
 
 #[cfg(test)]
 mod tests {
-    use super::format;
+    use super::{Language, format};
 
     fn verify(before: &str, after: &str) -> Result<(), String> {
         let lines = |text| crate::source::scan(text).tokens;
         super::verify(
-            &crate::syntax_tree::parse(before),
-            &crate::syntax_tree::parse(after),
+            &crate::syntax_tree::parse(before, Language::Today),
+            &crate::syntax_tree::parse(after, Language::Today),
             &super::lines(before, &lines(before)),
             &super::lines(after, &lines(after)),
         )
@@ -629,7 +634,7 @@ mod tests {
                 "f(x) ← x → reshape([_,3]) → keysByCount(desc)\n",
             ),
         ] {
-            assert_eq!(format(src).unwrap(), want, "{src}");
+            assert_eq!(format(src, Language::Today).unwrap(), want, "{src}");
         }
     }
 
@@ -637,8 +642,8 @@ mod tests {
     fn layout() {
         let src = "\n\n## Doc.\nrequires   input  nonempty  # why\nf(xs) ←\n      y ← xs → positive   # keep\n\n\n # about the record\n ⟨ a: y\n b: sum y # total\n            ⟩\n\n\n";
         let want = "## Doc.\nrequires input nonempty  # why\nf(xs) ←\n  y ← xs → positive  # keep\n\n  # about the record\n  ⟨ a: y\n    b: sum y  # total\n  ⟩\n";
-        assert_eq!(format(src).unwrap(), want);
-        assert_eq!(format(want).unwrap(), want);
+        assert_eq!(format(src, Language::Today).unwrap(), want);
+        assert_eq!(format(want, Language::Today).unwrap(), want);
     }
 
     // rewrite:keep, this is about the text itself.
@@ -658,18 +663,18 @@ mod tests {
                 "f : Int → Int\nf(x) ←\n  a ← x + 1\n  b ← a\n  b\n",
             ),
         ] {
-            assert_eq!(format(src).unwrap(), want, "{src}");
+            assert_eq!(format(src, Language::Today).unwrap(), want, "{src}");
         }
         // A module says which line is wrong.
-        assert!(format("f(x) : Int → Int ←\n  a ← x\n    a\n").is_err());
+        assert!(format("f(x) : Int → Int ←\n  a ← x\n    a\n", Language::Today).is_err());
     }
 
     #[test]
     fn verify_keeps_pipeline_continuations_deeper_than_their_expression() {
         let input = "## Example.\npub f(xs)\n   ←\n        xs\n           → sum\n";
-        let once = format(input).unwrap();
+        let once = format(input, Language::Today).unwrap();
         assert_eq!(once, "## Example.\npub f(xs)\n  ←\n    xs\n      → sum\n");
-        assert_eq!(format(&once).unwrap(), once);
+        assert_eq!(format(&once, Language::Today).unwrap(), once);
         assert!(verify(input, &once.replace("      →", "    →")).is_err());
     }
 
@@ -689,7 +694,7 @@ mod tests {
             "            → abs\n",
             "      count\n",
         );
-        let output = format(input).unwrap();
+        let output = format(input, Language::Today).unwrap();
         assert_eq!(
             output,
             concat!(
@@ -707,7 +712,7 @@ mod tests {
                 "    count\n",
             )
         );
-        assert_eq!(format(&output).unwrap(), output);
+        assert_eq!(format(&output, Language::Today).unwrap(), output);
     }
 
     #[test]
@@ -726,14 +731,14 @@ mod tests {
             "rune←'\\u{3bb}'\r\n",
             "interpolate(x)←f\"{{cost}} {x.amount} #\"\r\n",
         );
-        let output = format(input).unwrap();
+        let output = format(input, Language::Today).unwrap();
         assert!(
             output.contains("pub text\n  ←\n    \"\"\"  \r\n"),
             "{output}"
         );
         assert!(output.contains("single ← \"a#b\\n\\u{3bb}\"  # a comment \t\n"));
-        let before = crate::syntax_tree::parse(input);
-        let after = crate::syntax_tree::parse(&output);
+        let before = crate::syntax_tree::parse(input, Language::Today);
+        let after = crate::syntax_tree::parse(&output, Language::Today);
         assert!(before.equivalent(&after), "{:?}", after.problems);
         assert_eq!(before.documentation, after.documentation);
         let bytes = |tree: &crate::syntax_tree::Tree<'_>| {
@@ -743,7 +748,7 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         assert_eq!(bytes(&before), bytes(&after));
-        assert_eq!(format(&output).unwrap(), output);
+        assert_eq!(format(&output, Language::Today).unwrap(), output);
     }
 
     #[test]
@@ -753,7 +758,7 @@ mod tests {
             "call←stage(argument(),input())\n",
             "check(x)←1<=x<0x1_0&&checkText(x)?\n",
         );
-        let output = format(src).unwrap();
+        let output = format(src, Language::Today).unwrap();
         assert_eq!(
             output,
             concat!(
@@ -762,7 +767,10 @@ mod tests {
                 "check(x) ← 1 <= x < 0x1_0 && checkText(x)?\n",
             )
         );
-        assert!(crate::syntax_tree::parse(src).equivalent(&crate::syntax_tree::parse(&output)));
+        assert!(
+            crate::syntax_tree::parse(src, Language::Today)
+                .equivalent(&crate::syntax_tree::parse(&output, Language::Today))
+        );
         assert!(
             verify(
                 src,
@@ -770,16 +778,22 @@ mod tests {
             )
             .is_err()
         );
-        assert_eq!(format(&output).unwrap(), output);
+        assert_eq!(format(&output, Language::Today).unwrap(), output);
     }
 
     #[test]
     fn native_test_rows_must_remain_discoverable() {
         let src = "total(xs)←sum(xs)\ntest total\n    \"a#b\": [1, 2] ⇒ 3\n";
-        let once = format(src).unwrap();
-        assert_eq!(format(&once).unwrap(), once);
+        let once = format(src, Language::Today).unwrap();
+        assert_eq!(format(&once, Language::Today).unwrap(), once);
         assert!(once.contains("\"a#b\": [1,2] ⇒ 3"));
-        assert!(format("total(xs) ← sum(xs)\ntest total\n    [1,2] ⇒\n").is_err());
+        assert!(
+            format(
+                "total(xs) ← sum(xs)\ntest total\n    [1,2] ⇒\n",
+                Language::Today
+            )
+            .is_err()
+        );
     }
 
     #[test]
@@ -790,7 +804,7 @@ mod tests {
             "## Detached.\n\nnext←1\n",
             "pub broken(x)\n  : Int → Int\n   ← x\n",
         ] {
-            assert!(format(source).is_err(), "{source}");
+            assert!(format(source, Language::Today).is_err(), "{source}");
         }
     }
 
@@ -813,8 +827,9 @@ mod tests {
         }
         for path in paths {
             let src = std::fs::read_to_string(&path).unwrap();
-            let once = format(&src).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
-            if crate::modules::has_interface(&src) {
+            let once =
+                format(&src, Language::Today).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            if crate::modules::has_interface(&src, Language::Today) {
                 let module = crate::modules::parse(&path, &src).unwrap();
                 if module.definitions.iter().any(|def| def.spec.is_some()) {
                     let formatted = crate::modules::parse(&path, &once).unwrap();
@@ -850,7 +865,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                format(&once).unwrap(),
+                format(&once, Language::Today).unwrap(),
                 once,
                 "{} not idempotent",
                 path.display()

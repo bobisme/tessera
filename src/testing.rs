@@ -434,7 +434,9 @@ impl NativeSuite {
                 .flat_map(|target| project.reachable(target));
             // A wrong type here can follow from an error in a helper. What a
             // reader of the test alone calls wrong does not.
-            if !(own && test.suspect()) && used.any(|target| broken.contains(&target)) {
+            if !(own && test.suspect(project.language(&case.file)))
+                && used.any(|target| broken.contains(&target))
+            {
                 continue;
             }
             if errors::place(&error).is_none() {
@@ -462,7 +464,9 @@ impl NativeSuite {
         let mut groups = BTreeMap::<_, Vec<_>>::new();
         for (at, case) in self.cases.iter().chain(&self.benches).enumerate() {
             let test = project.native_declaration(case);
-            if test.suspect() && !matches!(case.id.declaration, TestDeclarationId::Bench(_)) {
+            if test.suspect(project.language(&case.file))
+                && !matches!(case.id.declaration, TestDeclarationId::Bench(_))
+            {
                 unfit.push((at, case));
                 continue;
             }

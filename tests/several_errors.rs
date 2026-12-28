@@ -1,5 +1,6 @@
 //! One run reports all errors that do not follow from each other (bn-2qphe).
 use std::{fs, path::Path, process::Command};
+use tessera::language::Language;
 
 fn tessera(dir: &Path, args: &[&str]) -> (Option<i32>, String) {
     let output = Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -324,7 +325,7 @@ test first
 ";
     let (code, text) = on(&["check", "p.tes", "--no-lean"], source);
     assert_eq!(code, Some(0), "{text}");
-    let formatted = tessera::format::format_file(source).unwrap();
+    let formatted = tessera::format::format_file(source, Language::Today).unwrap();
     for kept in ["Ok(make(n)?.a)", "Ok(Ok([n])?[0])"] {
         assert!(formatted.contains(kept), "{formatted}");
     }
@@ -420,7 +421,7 @@ fn a_value_with_an_unknown_name_beside_a_missing_import() {
         let source = format!("limit ← {call}(gone, 4)\nother ← 1\n\nf(n) ← n + limit\n");
         let (code, text) = on(&["check", "p.tes", "--no-lean"], &source);
         assert_eq!(code, Some(1), "{text}");
-        let formatted = tessera::format::format_file(&source).unwrap();
+        let formatted = tessera::format::format_file(&source, Language::Today).unwrap();
         assert_eq!(formatted, format!("{import}\n\n{source}"));
     }
 }

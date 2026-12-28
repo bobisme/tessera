@@ -1,5 +1,6 @@
 //! Fenced documentation examples are opt-in and have no output channel.
 use super::{Fragment, Project, Target, TestCase, TestCaseId, TestDeclarationId, native, syntax};
+use crate::language::Language;
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -495,8 +496,9 @@ impl Project {
         fragments: &[Fragment],
         arguments: bool,
     ) -> Result<Vec<super::Reference>, (usize, Diagnostic)> {
-        let mut references = super::forms::of_parts(fragments, arguments)
-            .map_err(|(at, _)| (at.line + 1, Diagnostic::Syntax))?;
+        let mut references =
+            super::forms::of_parts(fragments, Language::of(consumer.module.edition), arguments)
+                .map_err(|(at, _)| (at.line + 1, Diagnostic::Syntax))?;
         if !references.is_empty() {
             self.load_forms(Path::new(CONSUMER), &mut vec![])
                 .map_err(|_| (0, Diagnostic::Import))?;

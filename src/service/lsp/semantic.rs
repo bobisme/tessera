@@ -2,8 +2,11 @@
 //! the resolver, so every client highlights exactly what Tessera reads.
 use serde_json::{Value, json};
 use std::collections::HashMap;
-use tessera::names::{self, Kind};
 use tessera::source::{self, Kind as Lex};
+use tessera::{
+    language::Language,
+    names::{self, Kind},
+};
 
 const TYPES: &[&str] = &[
     "namespace",
@@ -36,11 +39,11 @@ pub(super) fn legend() -> Value {
 }
 
 /// The encoded `data` array for `textDocument/semanticTokens/full`.
-pub(super) fn tokens(text: &str) -> Vec<u32> {
+pub(super) fn tokens(text: &str, language: Language) -> Vec<u32> {
     let lines: Vec<&str> = text.split('\n').collect();
     // (line, byte start) → (type, modifiers) for every resolved name.
     let mut resolved: HashMap<(usize, usize), (u32, u32)> = HashMap::new();
-    for s in names::symbols(text) {
+    for s in names::symbols(text, language) {
         let namespace = lines
             .get(s.declaration.line)
             .is_some_and(|l| !l.contains('('));

@@ -6,6 +6,7 @@ use std::{
     collections::BTreeSet,
     path::{Path, PathBuf},
 };
+use tessera::language::Language;
 use tessera::modules::{Fragment, Project, Selection, Target, Workspace};
 use tessera::names::{self, Kind, Span, Symbol};
 
@@ -502,7 +503,7 @@ impl Server {
         let doc = &self.docs[uri];
         if let Some(new) = new {
             let d = symbol.declaration;
-            names::rename_with(&doc.source, d.line, d.start, new, options)
+            names::rename_with(&doc.source, doc.language, d.line, d.start, new, options)
                 .map_err(|e| format!("{}: {e}", file.display()))?;
         }
         out.push(Sites {
@@ -532,7 +533,8 @@ impl Server {
                 ),
             };
             let mut spans: Vec<Span> = vec![];
-            let local = names::symbols(&source);
+            let language = Language::of(resolved.module.edition);
+            let local = names::symbols(&source, language);
             for import in &resolved.module.imports {
                 let Selection::Names(items) = &import.selection else {
                     continue;
@@ -553,7 +555,7 @@ impl Server {
                     }
                     // `use m (mean)`: the import and every local use.
                     if let Some(new) = new {
-                        names::rename_with(&source, at.line, at.start, new, options)
+                        names::rename_with(&source, language, at.line, at.start, new, options)
                             .map_err(|e| format!("{}: {e}", f.display()))?;
                     }
                     match local.iter().find(|s| s.declaration == at) {

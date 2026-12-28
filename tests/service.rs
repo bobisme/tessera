@@ -4,6 +4,7 @@ use std::{
     process::{Child, ChildStdout, Command, Stdio},
     time::Instant,
 };
+use tessera::language::Language;
 
 struct Client {
     child: Child,
@@ -1484,13 +1485,16 @@ fn editor_warns_of_confusables_without_merging_bindings() {
     );
 
     let separate = "a(p) ← sum(p)\nb(ρ) ← length(ρ)\nf(xs) ← a(xs) + b(xs)";
-    assert!(tessera::names::confusables(separate).is_empty());
-    assert_eq!(tessera::names::confusables("f(p, ρ) ← p + ρ").len(), 1);
+    assert!(tessera::names::confusables(separate, Language::Today).is_empty());
     assert_eq!(
-        tessera::names::confusables("f(xs) ← (p, ρ) ↦ p + ρ").len(),
+        tessera::names::confusables("f(p, ρ) ← p + ρ", Language::Today).len(),
         1
     );
-    assert!(tessera::names::confusables("f(p) ← (ρ) ↦ ρ").is_empty());
+    assert_eq!(
+        tessera::names::confusables("f(xs) ← (p, ρ) ↦ p + ρ", Language::Today).len(),
+        1
+    );
+    assert!(tessera::names::confusables("f(p) ← (ρ) ↦ ρ", Language::Today).is_empty());
     c.finish();
 }
 

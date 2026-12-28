@@ -7,6 +7,7 @@
 //! broken declaration or import would have bound is never called unknown.
 //! Nothing here runs for a file without errors.
 use super::{Fragment, Module, Selection, imports, syntax::parse_code};
+use crate::language::Language;
 use crate::source::{self, Kind};
 use std::{collections::BTreeSet, path::Path};
 
@@ -150,28 +151,28 @@ impl Errors {
     }
 
     /// The report about the file with this text.
-    pub fn finish(mut self, text: &str) -> String {
+    pub fn finish(mut self, text: &str, language: Language) -> String {
         let first = self.found.remove(0);
         if self.found.is_empty() {
             return first;
         }
-        let formatter = self.formatter(text);
+        let formatter = self.formatter(text, language);
         list(first, self.found, self.unsearched, formatter)
     }
 
     /// The errors about the file with this text, one by one, and what
     /// `tessera fmt` would add.
-    pub fn parts(self, text: &str) -> (Vec<String>, Option<String>) {
-        let formatter = self.formatter(text);
+    pub fn parts(self, text: &str, language: Language) -> (Vec<String>, Option<String>) {
+        let formatter = self.formatter(text, language);
         (self.found, formatter)
     }
 
     /// Whether `tessera fmt` would add imports that are missing.
-    fn formatter(&self, text: &str) -> Option<String> {
-        if self.importable.is_empty() || crate::format::format_file(text).is_err() {
+    fn formatter(&self, text: &str, language: Language) -> Option<String> {
+        if self.importable.is_empty() || crate::format::format_file(text, language).is_err() {
             return None;
         }
-        let added = imports::added(text);
+        let added = imports::added(text, language);
         let added: Vec<_> = self.importable.intersection(&added).collect();
         match added.as_slice() {
             [] => None,

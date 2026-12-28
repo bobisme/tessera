@@ -1,3 +1,4 @@
+use tessera::language::Language;
 use tessera::source::{Kind, TextLiteral, TextPart, lower_text, scan};
 
 #[test]
@@ -59,7 +60,7 @@ fn malformed_literals_keep_later_declarations() {
         ("1e+", "1", "exponent"),
     ] {
         let src = format!("μ ← {literal}\r\nnext ← 42\r\n");
-        let tree = tessera::syntax_tree::parse(&src);
+        let tree = tessera::syntax_tree::parse(&src, Language::Today);
         let offset = src.find(at).unwrap();
         assert!(
             tree.problems
@@ -87,7 +88,7 @@ fn malformed_literals_keep_later_declarations() {
         ),
         ("μ ← \"\"\"wrong\nnext ← 1\n", 0, "own line"),
     ] {
-        let tree = tessera::syntax_tree::parse(src);
+        let tree = tessera::syntax_tree::parse(src, Language::Today);
         assert!(
             tree.problems
                 .iter()
@@ -105,14 +106,17 @@ fn malformed_literals_keep_later_declarations() {
 #[test]
 fn formatter_keeps_quoted_literals_and_numeric_boundaries() {
     let src = "μ←\"a  # {b}\\n\" # note\nr←'\\u{3bb}'\nf←f\"{{#}} {x.y}\"\nn←0x1e+1.5e-3\n";
-    let formatted = tessera::format::format(src).unwrap();
+    let formatted = tessera::format::format(src, Language::Today).unwrap();
     assert_eq!(
         formatted,
         "μ ← \"a  # {b}\\n\"  # note\nr ← '\\u{3bb}'\nf ← f\"{{#}} {x.y}\"\nn ← 0x1e + 1.5e-3\n"
     );
-    assert_eq!(tessera::format::format(&formatted).unwrap(), formatted);
-    let before = tessera::syntax_tree::parse(src);
-    assert!(before.equivalent(&tessera::syntax_tree::parse(&formatted)));
+    assert_eq!(
+        tessera::format::format(&formatted, Language::Today).unwrap(),
+        formatted
+    );
+    let before = tessera::syntax_tree::parse(src, Language::Today);
+    assert!(before.equivalent(&tessera::syntax_tree::parse(&formatted, Language::Today)));
 }
 
 #[test]

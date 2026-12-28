@@ -3,14 +3,19 @@ use crate::worker::LeanBackend;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use tessera::{
-    ExecutionFailure, FailureClass, Graph, Library, Safety, Specification, verification::Session,
+    ExecutionFailure, FailureClass, Graph, Library, Safety, Specification, language::Language,
+    verification::Session,
 };
+
+/// A source in a request has no package.
+const ALONE: Language = Language::Today;
+
 mod optimize;
 mod program;
 mod refine;
 
 fn spec_header(source: &str) -> Result<String> {
-    if !tessera::modules::has_interface(source) {
+    if !tessera::modules::has_interface(source, ALONE) {
         return Ok(source.into());
     }
     let module = tessera::modules::parse("request.tes", source)?;
@@ -228,7 +233,7 @@ impl Engine {
         source: String,
         scope: Option<&str>,
     ) -> Result<u64> {
-        let linked = if tessera::modules::has_interface(&source) {
+        let linked = if tessera::modules::has_interface(&source, ALONE) {
             let project = tessera::modules::Project::from_restricted_source(source.clone())?;
             Some(Box::new(project.link()?))
         } else {

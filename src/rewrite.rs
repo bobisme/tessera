@@ -5,6 +5,7 @@
 //!
 //! The rules of today are the early ones: what they write, the compiler of today
 //! reads too, with the same meaning.
+use crate::language::Language;
 use crate::{
     modules::PRELUDE,
     source,
@@ -57,7 +58,7 @@ pub fn rewrite(text: &str) -> Result<Rewritten, Left> {
 /// later, as `{body}` in a `format!`. Such a name can be half of a call or several
 /// lines, so no rule takes it for a function or an argument.
 fn rewrite_with(text: &str, hole: &dyn Fn(&str) -> bool) -> Result<Rewritten, Left> {
-    let tree = syntax_tree::parse(text);
+    let tree = syntax_tree::parse(text, Language::Today);
     if let Some(problem) = tree.problems.first() {
         return Err(Left {
             line: problem.line + 1,

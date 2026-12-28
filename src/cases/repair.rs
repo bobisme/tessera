@@ -1,4 +1,5 @@
 //! Bounded, read-only checks of proposed repairs against a public reference entry.
+use crate::language::Language;
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
@@ -182,7 +183,9 @@ impl Sources {
             && let Some(text) = self.overlays.get(entry)
         {
             let source = modules::production_source(text);
-            if !modules::has_main(&source) && !modules::has_interface(&source) {
+            if !modules::has_main(&source)
+                && !modules::has_interface(&source, Language::of(modules::EDITION))
+            {
                 let id = modules::standalone_source_id(modules::EDITION, text);
                 let source = crate::source::strip(&source)
                     .map_err(|error| format!("{}: {error}", entry.display()))?;

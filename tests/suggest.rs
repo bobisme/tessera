@@ -1,3 +1,4 @@
+use tessera::language::Language;
 use tessera::parse;
 
 #[test]
@@ -54,7 +55,7 @@ fn header_is_additive_and_read_only() {
         assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
         assert_eq!(std::fs::read_to_string(&file).unwrap(), source);
         let linked;
-        let source = if tessera::modules::has_interface(source) {
+        let source = if tessera::modules::has_interface(source, Language::Today) {
             linked = tessera::modules::Project::load(&file)
                 .unwrap()
                 .link()

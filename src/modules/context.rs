@@ -1,5 +1,6 @@
 //! Bounded, read-only projection over the resolver and static frontends.
 use super::{Definition, Project, Target, Workspace, link::source_span};
+use crate::language::Language;
 use crate::{ExecutionFailure, SourceSpan, composite::scalars, source, types};
 use serde::Serialize;
 use std::{collections::BTreeMap, path::Path};
@@ -282,9 +283,14 @@ fn collect(
         Query::Symbol(name) => (project.context_target(name)?, None),
         Query::Position(line, column) => {
             let source = &project.loaded_sources.as_ref().unwrap()[entry];
-            let (definition, expression) =
-                expression_at(source, &file.module.definitions, line, column)
-                    .ok_or("no expression at that source position")?;
+            let (definition, expression) = expression_at(
+                source,
+                Language::of(file.module.edition),
+                &file.module.definitions,
+                line,
+                column,
+            )
+            .ok_or("no expression at that source position")?;
             let target = file.bindings[&definition.name.text].target.clone();
             (target, Some(expression))
         }
@@ -515,6 +521,7 @@ impl Project {
 
 fn expression_at<'a>(
     text: &str,
+    language: Language,
     definitions: &'a [Definition],
     line: usize,
     column: usize,
@@ -531,7 +538,7 @@ fn expression_at<'a>(
             .any(|part| part.line + 1 == line && (part.start..part.end).contains(&column))
     })?;
     let erased = super::without_local_types(text);
-    let tree = crate::syntax_tree::parse(&erased);
+    let tree = crate::syntax_tree::parse(&erased, language);
     let byte = line_start + column;
     use crate::syntax_tree::NodeKind;
     let node = tree

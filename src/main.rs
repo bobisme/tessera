@@ -51,6 +51,11 @@ fn load(path: &str) -> Result<tessera::Graph, String> {
 type CheckedProgram<'a> =
     dyn FnMut(&str, tessera::Graph, bool, blake3::Hash, &'static str, &dyn Fn(&str) -> String) + 'a;
 
+/// The language of a file that belongs to no package.
+fn language(requested: Option<&str>) -> tessera::language::Language {
+    tessera::language::Language::of(requested.unwrap_or(tessera::modules::EDITION))
+}
+
 fn check_sources(
     path: &str,
     requested: Option<&str>,
@@ -75,8 +80,8 @@ fn check_sources(
             let project = Project::load_edition(file, requested)?;
             checking::with_tests(project, false, Ok(()))
         };
-        if !tessera::modules::has_interface(&text) && !has_main(&text) {
-            standalone_warnings(file, &text);
+        if !tessera::modules::has_interface(&text, language(requested)) && !has_main(&text) {
+            standalone_warnings(file, &text, language(requested));
             if tessera::composite::Program::uses_typed_scalars(&text) {
                 if require_entry {
                     return Err(format!(
@@ -92,7 +97,10 @@ fn check_sources(
                 return tests();
             }
             let graph = tessera::parse(&text).map_err(|e| format!("{path}: {e}"))?;
-            warn_confusables(file, &tessera::names::confusables(&text));
+            warn_confusables(
+                file,
+                &tessera::names::confusables(&text, language(requested)),
+            );
             let edition = tessera::modules::supported_edition(
                 requested.unwrap_or(tessera::modules::EDITION),
             )?;
@@ -1778,8 +1786,8 @@ fn report_warnings(project: &tessera::modules::Project) {
     }
 }
 
-fn standalone_warnings(file: &std::path::Path, text: &str) {
-    for warning in tessera::modules::prelude_warnings(text) {
+fn standalone_warnings(file: &std::path::Path, text: &str, language: tessera::language::Language) {
+    for warning in tessera::modules::prelude_warnings(text, language) {
         eprintln!("{}", warning.diagnostic(file));
     }
 }
@@ -1795,7 +1803,7 @@ fn program_source(
         let text = tessera::modules::production_source(&text);
         if only.is_none()
             && !has_main(&text)
-            && !tessera::modules::has_interface(&text)
+            && !tessera::modules::has_interface(&text, language(requested))
             && !tessera::modules::Workspace::owns_file(file)?
         {
             let source = tessera::source::strip(&text).map_err(|e| format!("{path}: {e}"))?;
@@ -2526,7 +2534,8 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         && *f == "-"
     {
         let text = io::read_to_string(io::stdin()).map_err(|e| format!("-: {e}"))?;
-        let formatted = tessera::format::format_file(&text).map_err(|e| format!("-: {e}"))?;
+        let formatted = tessera::format::format_file(&text, language(requested))
+            .map_err(|e| format!("-: {e}"))?;
         if check {
             return Ok(if formatted == text {
                 ExitCode::SUCCESS
@@ -2538,13 +2547,16 @@ fn fmt(args: &[String]) -> Result<ExitCode, String> {
         print!("{formatted}");
         return Ok(ExitCode::SUCCESS);
     }
+    let mut languages = vec![];
     for path in &files {
-        tessera::modules::source_edition(std::path::Path::new(path), requested)?;
+        let edition = tessera::modules::source_edition(std::path::Path::new(path), requested)?;
+        languages.push(tessera::language::Language::of(edition));
     }
     let mut differs = false;
-    for path in files {
+    for (path, language) in files.into_iter().zip(languages) {
         let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
-        let formatted = tessera::format::format_file(&text).map_err(|e| format!("{path}: {e}"))?;
+        let formatted =
+            tessera::format::format_file(&text, language).map_err(|e| format!("{path}: {e}"))?;
         if formatted == text {
             continue;
         }
@@ -2571,7 +2583,8 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
     let [path, target, new] = args.as_slice() else {
         return Err("usage: tessera rename FILE (NAME | LINE:COLUMN) NEW".into());
     };
-    tessera::modules::source_edition(path.as_ref(), requested)?;
+    let edition = tessera::modules::source_edition(path.as_ref(), requested)?;
+    let language = tessera::language::Language::of(edition);
     let text = fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
     let (line, col) = if let Some((l, c)) = target.split_once(':')
         && let (Ok(l), Ok(c)) = (l.parse::<usize>(), c.parse::<usize>())
@@ -2585,7 +2598,7 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
         let col = row.char_indices().nth(c).map_or(row.len(), |(b, _)| b);
         (l, col)
     } else {
-        let found: Vec<_> = tessera::names::symbols(&text)
+        let found: Vec<_> = tessera::names::symbols(&text, language)
             .into_iter()
             .filter(|s| s.name == *target)
             .collect();
@@ -2604,8 +2617,8 @@ fn rename(args: &[String]) -> Result<ExitCode, String> {
             }
         }
     };
-    let (symbol, out) =
-        tessera::names::rename(&text, line, col, new).map_err(|e| format!("{path}: {e}"))?;
+    let (symbol, out) = tessera::names::rename(&text, language, line, col, new)
+        .map_err(|e| format!("{path}: {e}"))?;
     fs::write(path, out).map_err(|e| format!("{path}: {e}"))?;
     println!(
         "{path}: renamed {} to {new} in {} places",

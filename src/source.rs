@@ -1005,22 +1005,27 @@ mod tests {
     fn frontends_share_unicode_identifier_rules() {
         let src = "_℘(q\u{301}) ← sum(q\u{301})";
         assert!(crate::parse(src).is_ok());
-        assert!(crate::parse(&crate::format::format(src).unwrap()).is_ok());
+        assert!(
+            crate::parse(&crate::format::format(src, crate::language::Language::Today).unwrap())
+                .is_ok()
+        );
         assert!(crate::modules::parse("test.tes", &format!("pub {src}")).is_ok());
         assert!(crate::indexed::Program::parse("_℘(_x) ← ∑i _x[i]²").is_ok());
         assert!(crate::parse("_(xs) ← sum xs").is_err());
         assert!(crate::parse("f(_) ← sum _").is_err());
         let original = "# sum\r\nf(q\u{301}) ←\n  sum(q\u{301})\r\n";
-        let (_, renamed) = crate::names::rename(original, 1, 2, "_xs").unwrap();
+        let (_, renamed) =
+            crate::names::rename(original, crate::language::Language::Today, 1, 2, "_xs").unwrap();
         assert_eq!(renamed, "# sum\r\nf(_xs) ←\n  sum(_xs)\r\n");
 
         let decomposed = "f(cafe\u{301}) ← sum café";
         for err in [
             crate::parse(decomposed).err().unwrap(),
-            crate::format::format(decomposed).unwrap_err(),
+            crate::format::format(decomposed, crate::language::Language::Today).unwrap_err(),
             crate::modules::parse("test.tes", decomposed).unwrap_err(),
             crate::composite::Program::parse(decomposed).err().unwrap(),
-            crate::names::rename(src, 0, 0, "cafe\u{301}").unwrap_err(),
+            crate::names::rename(src, crate::language::Language::Today, 0, 0, "cafe\u{301}")
+                .unwrap_err(),
             crate::specification("ensures cafe\u{301} sum input").unwrap_err(),
             crate::synthesize("ensures cafe\u{301} sum input")
                 .err()

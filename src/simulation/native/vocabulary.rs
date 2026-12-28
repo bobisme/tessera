@@ -3,6 +3,8 @@
 //! catalogue covering every directive, action, selector and inspector it
 //! matches.
 
+use crate::language::Language;
+
 /// Where a word appears in a scenario, which decides what it means: `stdout()`
 /// selects an operation after `next` but reads captured output after `sim.`
 /// in `expect`.
@@ -208,8 +210,8 @@ pub const VOCABULARY: &[Entry] = entries! {
 /// The role and name of the scenario word at `col` (bytes) on zero-based
 /// `line`, or None outside a scenario or for a name the resolver handles:
 /// `main` and run bindings.
-pub fn word_at(source: &str, line: usize, col: usize) -> Option<(Role, &str)> {
-    let block = crate::names::scenario_lines(source)
+pub fn word_at(source: &str, language: Language, line: usize, col: usize) -> Option<(Role, &str)> {
+    let block = crate::names::scenario_lines(source, language)
         .into_iter()
         .find(|lines| lines.contains(&line))?;
     let lines: Vec<&str> = source.lines().collect();
@@ -355,7 +357,7 @@ mod tests {
 
     fn role(line: usize, word: &str) -> Option<(Role, &'static str)> {
         let text = SCENARIO.lines().nth(line).unwrap();
-        word_at(SCENARIO, line, text.find(word).unwrap())
+        word_at(SCENARIO, Language::Today, line, text.find(word).unwrap())
             .map(|(r, n)| (r, entry(r, n).unwrap().name))
     }
 

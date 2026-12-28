@@ -28,6 +28,7 @@ pub use source::{
     Snapshot, Sources,
 };
 
+use crate::language::Language;
 use crate::{Graph, Op, SourceSpan, Ty, modules, parse_graph, verification::Claim};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -307,7 +308,7 @@ fn load_graph(
             .map_err(|_| "dictionary unavailable for this source or entry")?;
         let text = modules::production_source(&exact);
         if !modules::has_main(&text)
-            && !modules::has_interface(&text)
+            && !modules::has_interface(&text, Language::of(edition.unwrap_or(modules::EDITION)))
             && !modules::Workspace::owns_file(path).map_err(unavailable)?
         {
             let edition = modules::supported_edition(edition.unwrap_or(modules::EDITION))

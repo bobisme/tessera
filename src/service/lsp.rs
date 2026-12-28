@@ -2,6 +2,7 @@ use super::{Error, Result, edits, engine::Engine, number, text};
 use serde_json::{Value, json};
 use std::{collections::HashMap, process::ExitCode};
 use tessera::Safety;
+use tessera::language::Language;
 mod modules;
 mod preview;
 mod semantic;
@@ -10,6 +11,7 @@ mod view_edit;
 struct Document {
     version: i64,
     source: String,
+    language: Language,
     // Keep the last valid revision as an edit base, never as the answer
     // to a query about a broken buffer.
     last: Option<u64>,
@@ -57,8 +59,8 @@ fn module_syntax(code: &str) -> bool {
     })
 }
 
-fn frontend(code: &str) -> Frontend {
-    if module_syntax(code) || tessera::modules::has_interface(code) {
+fn frontend(code: &str, language: Language) -> Frontend {
+    if module_syntax(code) || tessera::modules::has_interface(code, language) {
         Frontend::Module
     } else if !tessera::report_header(code) && tessera::composite::Program::uses_extensions(code) {
         Frontend::Composite
@@ -191,9 +193,9 @@ fn source_diagnostic(source: &str, p: &tessera::source::Problem) -> Value {
     json!({"range":range(source, span),"severity":1,"source":"tessera","message":p.message})
 }
 
-fn parse_diagnostics(source: &str, message: String, issues: &mut Vec<Value>) {
+fn parse_diagnostics(source: &str, language: Language, message: String, issues: &mut Vec<Value>) {
     let erased = tessera::modules::without_local_types(source);
-    let tree = tessera::syntax_tree::parse(&erased);
+    let tree = tessera::syntax_tree::parse(&erased, language);
     // Legacy frontends can accept syntax the shared tree does not model, such
     // as a separate signature. Preserve a backend error on a different line.
     let line = reported_line(&message);
@@ -305,12 +307,12 @@ impl Server {
     ) -> Option<Value> {
         use tessera::simulation::native::vocabulary::{self, Role};
         let doc = self.docs.get(uri)?;
-        let scenarios = tessera::names::scenario_lines(&doc.source);
+        let scenarios = tessera::names::scenario_lines(&doc.source, doc.language);
         if !scenarios.iter().any(|lines| lines.contains(&line)) {
             return None;
         }
         let text = |value: String| Some(json!({"contents":{"kind":"plaintext","value":value}}));
-        if let Some((role, name)) = vocabulary::word_at(&doc.source, line, col) {
+        if let Some((role, name)) = vocabulary::word_at(&doc.source, doc.language, line, col) {
             return text(vocabulary::entry(role, name)?.describe());
         }
         let symbol = symbol?;
@@ -467,6 +469,7 @@ impl Server {
         let mut issues = vec![];
         let mut doc = Document {
             source,
+            language: Language::Today,
             version,
             last: previous,
             valid: false,
@@ -488,6 +491,7 @@ impl Server {
                 return diagnostics(uri, version, issues);
             }
         };
+        doc.language = Language::of(edition);
         // Lexical problems point at the exact opener or character.
         let scanned = tessera::source::scan(&doc.source);
         for p in &scanned.problems {
@@ -497,7 +501,7 @@ impl Server {
             self.docs.insert(uri.into(), doc);
             return diagnostics(uri, version, issues);
         }
-        for warning in tessera::modules::prelude_warnings(&doc.source) {
+        for warning in tessera::modules::prelude_warnings(&doc.source, doc.language) {
             let site = warning.site;
             let span = tessera::names::Span {
                 line: site.line,
@@ -507,22 +511,24 @@ impl Server {
             issues.push(json!({"range":range(&doc.source, span),
                 "severity":2,"source":"tessera","message":warning.message}));
         }
-        for (span, message) in tessera::names::confusables(&doc.source) {
+        for (span, message) in tessera::names::confusables(&doc.source, doc.language) {
             issues.push(json!({"range":range(&doc.source, span),"severity":2,
                 "source":"tessera","message":message}));
         }
         let code = match tessera::source::strip(&doc.source) {
             Ok(code) => code,
             Err(e) => {
-                parse_diagnostics(&doc.source, e, &mut issues);
-                if tessera::modules::has_interface(&doc.source) && modules::path(uri).is_some() {
+                parse_diagnostics(&doc.source, doc.language, e, &mut issues);
+                if tessera::modules::has_interface(&doc.source, doc.language)
+                    && modules::path(uri).is_some()
+                {
                     doc.module = Some(modules::State::broken(issues.clone()));
                 }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
             }
         };
-        match frontend(&code) {
+        match frontend(&code, doc.language) {
             Frontend::Graph => {}
             Frontend::Module => {
                 let module = tessera::modules::parse_edition(uri, &doc.source, edition);
@@ -532,7 +538,7 @@ impl Server {
                 let mut problems = tessera::modules::local_type_problems(&doc.source);
                 if problems.is_empty() {
                     let erased = tessera::modules::without_local_types(&doc.source);
-                    problems = tessera::syntax_tree::parse(&erased).problems;
+                    problems = tessera::syntax_tree::parse(&erased, doc.language).problems;
                     problems.retain(|p| module.is_err() || p.at == p.end);
                 }
                 let syntax: Vec<_> = problems
@@ -541,7 +547,9 @@ impl Server {
                     .collect();
                 if !syntax.is_empty() {
                     issues.extend(syntax);
-                    if tessera::modules::has_interface(&code) && modules::path(uri).is_some() {
+                    if tessera::modules::has_interface(&code, doc.language)
+                        && modules::path(uri).is_some()
+                    {
                         // The other errors, such as unknown names.
                         doc.module = Some(modules::State::broken(issues.clone()));
                     }
@@ -580,7 +588,7 @@ impl Server {
                         doc.summary = Some(summaries.join("\n"));
                     }
                 }
-                if tessera::modules::has_interface(&code) {
+                if tessera::modules::has_interface(&code, doc.language) {
                     if modules::path(uri).is_some() {
                         doc.module = Some(modules::State::new(issues.clone()));
                     } else if issues.is_empty() {
@@ -588,7 +596,12 @@ impl Server {
                             Ok(bindings) => doc.bindings = bindings,
                             Err(errors) => {
                                 for error in errors {
-                                    parse_diagnostics(&doc.source, error, &mut issues);
+                                    parse_diagnostics(
+                                        &doc.source,
+                                        doc.language,
+                                        error,
+                                        &mut issues,
+                                    );
                                 }
                                 let mut seen = vec![];
                                 issues.retain(|issue| {
@@ -610,7 +623,7 @@ impl Server {
                         doc.bindings = tessera::types::bindings(&code).unwrap_or_default();
                         doc.failures = failures(&code);
                     }
-                    Err(e) => parse_diagnostics(&doc.source, e, &mut issues),
+                    Err(e) => parse_diagnostics(&doc.source, doc.language, e, &mut issues),
                 }
                 self.docs.insert(uri.into(), doc);
                 return diagnostics(uri, version, issues);
@@ -647,7 +660,7 @@ impl Server {
                     let _ = self.engine.forget(old);
                 }
             }
-            Err(err) => parse_diagnostics(&doc.source, err.message, &mut issues),
+            Err(err) => parse_diagnostics(&doc.source, doc.language, err.message, &mut issues),
         }
         self.docs.insert(uri.into(), doc);
         diagnostics(uri, version, issues)
@@ -655,7 +668,13 @@ impl Server {
 
     /// Completion items at a zero-based line and byte column. Clients filter
     /// by the word being typed, so every candidate in scope is returned.
-    fn completions(&self, uri: &str, source: &str, line: usize, col: usize) -> Vec<Value> {
+    fn completions(
+        &self,
+        uri: &str,
+        (source, language): (&str, Language),
+        line: usize,
+        col: usize,
+    ) -> Vec<Value> {
         use tessera::names::Kind;
         let text = source.lines().nth(line).unwrap_or("");
         let before = &text[..col.min(text.len())];
@@ -692,12 +711,12 @@ impl Server {
                 .rsplit(|c: char| !(c == '_' || c.is_alphanumeric()))
                 .next()
                 .unwrap_or("");
-            return tessera::names::visible(source, line, col)
+            return tessera::names::visible(source, language, line, col)
                 .into_iter()
                 .find(|s| s.name == alias && s.kind == Kind::Import)
                 .map_or(vec![], |_| exports(modules::Export::Namespace(alias)));
         }
-        let mut items: Vec<Value> = tessera::names::visible(source, line, col)
+        let mut items: Vec<Value> = tessera::names::visible(source, language, line, col)
             .into_iter()
             .filter(|s| s.declaration.line != line || s.declaration.end < col)
             .map(|s| {
@@ -1069,7 +1088,7 @@ impl Server {
                 let at = edits::offset(&doc.source, &p["position"])?;
                 // Documentation for the definition named under the cursor comes first.
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
-                let symbol = tessera::names::at(&doc.source, line, col);
+                let symbol = tessera::names::at(&doc.source, doc.language, line, col);
                 let word =
                     word_at(&doc.source, at).or_else(|| symbol.as_ref().map(|s| s.name.as_str()));
                 let docs = tessera::source::split(&doc.source)
@@ -1128,7 +1147,7 @@ impl Server {
             }
             "textDocument/formatting" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                let Ok(formatted) = tessera::format::format_file(&doc.source) else {
+                let Ok(formatted) = tessera::format::format_file(&doc.source, doc.language) else {
                     return Ok(json!([]));
                 };
                 if formatted == doc.source {
@@ -1156,7 +1175,7 @@ impl Server {
                 {
                     return Ok(answer);
                 }
-                let Some(symbol) = tessera::names::at(&doc.source, line, col) else {
+                let Some(symbol) = tessera::names::at(&doc.source, doc.language, line, col) else {
                     return Ok(Value::Null);
                 };
                 let src = &doc.source;
@@ -1215,13 +1234,18 @@ impl Server {
                 let uri = text(item, "uri")?;
                 let doc = self.document(uri)?;
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
-                Ok(json!(self.completions(uri, &doc.source, line, col)))
+                Ok(json!(self.completions(
+                    uri,
+                    (&doc.source, doc.language),
+                    line,
+                    col
+                )))
             }
             "textDocument/inlayHint" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
                 let lines: Vec<&str> = doc.source.lines().collect();
                 let mut hints = vec![];
-                for symbol in tessera::names::symbols(&doc.source) {
+                for symbol in tessera::names::symbols(&doc.source, doc.language) {
                     let Some(ty) = binding_type(doc, &symbol) else {
                         continue;
                     };
@@ -1280,7 +1304,7 @@ impl Server {
                 let doc = self.document(uri)?;
                 let (line, col) = byte_column(&doc.source, &p["position"])?;
                 let new = text(&p, "newName")?;
-                if let Some(symbol) = tessera::names::at(&doc.source, line, col)
+                if let Some(symbol) = tessera::names::at(&doc.source, doc.language, line, col)
                     && new != symbol.name
                     && let Some(sites) = self.package_sites(uri, &symbol, Some(new))
                 {
@@ -1298,7 +1322,7 @@ impl Server {
                         .collect();
                     return Ok(json!({ "documentChanges": changes }));
                 }
-                let (symbol, _) = tessera::names::rename(&doc.source, line, col, new)
+                let (symbol, _) = tessera::names::rename(&doc.source, doc.language, line, col, new)
                     .map_err(|e| Error::new(-32803, e))?;
                 let edits: Vec<Value> = tessera::names::edits(&doc.source, &symbol, new)
                     .into_iter()
@@ -1368,7 +1392,7 @@ impl Server {
             }
             "textDocument/semanticTokens/full" if !notification => {
                 let doc = self.document(text(item, "uri")?)?;
-                Ok(json!({ "data": semantic::tokens(&doc.source) }))
+                Ok(json!({ "data": semantic::tokens(&doc.source, doc.language) }))
             }
             "textDocument/codeLens" if !notification => {
                 let uri = text(item, "uri")?;

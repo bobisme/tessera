@@ -1,6 +1,7 @@
 //! Where programs stand besides `.tes` files: code blocks of pages and of `##`
 //! comments, and the strings of Rust files. What is no program stays as it is.
 use super::{Left, Rewritten, Rule, rewrite, rewrite_with};
+use crate::language::Language;
 use crate::syntax_tree::{self, NodeKind};
 use std::{collections::BTreeMap, ops::Range};
 
@@ -103,7 +104,7 @@ fn whole(text: &str, hole: &dyn Fn(&str) -> bool) -> Option<Rewritten> {
     if !text.contains('←') {
         return None;
     }
-    let tree = syntax_tree::parse(text);
+    let tree = syntax_tree::parse(text, Language::Today);
     let mut items = tree.nodes[tree.root].children.iter();
     if !tree.problems.is_empty() || !items.any(|&id| tree.nodes[id].kind == NodeKind::Definition) {
         return None;

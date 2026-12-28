@@ -3,6 +3,7 @@ use super::{
     NativeSuite, Project, Workspace, api_diff, doc_tests, package::MANIFEST, renames, stdlib,
     supported_edition,
 };
+use crate::language::Language;
 use similar::TextDiff;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -217,15 +218,18 @@ impl Migration {
         let mut files = 0;
         let mut overlays = BTreeMap::new();
         for (file, before) in project.loaded_sources.take().unwrap() {
-            if project.files[&file].package_root == stdlib::root() {
+            if stdlib::is_root(&project.files[&file].package_root) {
                 continue;
             }
             let selected = project.files[&file].package_root == *root
                 && (package.version.is_some() || file == project.workspace.entry);
             let after = if selected {
                 let relative = file.strip_prefix(root).map_err(|e| e.to_string())?;
-                let formatted = crate::format::format(&before)
-                    .map_err(|e| format!("{}: {e}", relative.display()))?;
+                let formatted = crate::format::format(
+                    &before,
+                    Language::of(project.files[&file].module.edition),
+                )
+                .map_err(|e| format!("{}: {e}", relative.display()))?;
                 let written = renamed.get(&file).map_or(&before, |(before, _)| before);
                 files += append_diff(&mut patch, relative, written, &formatted)?;
                 formatted

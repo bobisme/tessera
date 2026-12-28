@@ -6,6 +6,7 @@ use std::{
     path::Path,
     process::{Command, Stdio},
 };
+use tessera::language::Language;
 
 fn fmt(dir: &Path, args: &[&str], input: &str) -> (Option<i32>, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_tessera"))
@@ -47,7 +48,10 @@ fn formats(source: &str, expected: &str) {
     assert_eq!(fmt(dir.path(), &["p.tes"], "").0, Some(0));
     assert_eq!(fs::read_to_string(&file).unwrap(), expected);
     assert_eq!(fmt(dir.path(), &["--check", "p.tes"], "").0, Some(0));
-    assert_eq!(tessera::format::format_file(source).unwrap(), expected);
+    assert_eq!(
+        tessera::format::format_file(source, Language::Today).unwrap(),
+        expected
+    );
 }
 
 #[test]

@@ -1,4 +1,5 @@
 use std::{fs, process::Command};
+use tessera::language::Language;
 
 fn cli(source: &str, input: &str, subcommand: &str) -> Result<String, String> {
     let dir = tempfile::tempdir().unwrap();
@@ -48,7 +49,7 @@ main(x: Int) → (Int, Bool) ← pick(if x = 0 then Right(true) else Left(x))
     let trace = cli(source, "0", "inspect").unwrap();
     assert!(trace.contains("(42, true)"));
     assert!(cli(source, "", "type").unwrap().contains("lazy arms"));
-    let formatted = tessera::format::format(source).unwrap();
+    let formatted = tessera::format::format(source, Language::Today).unwrap();
     assert_eq!(
         cli(&formatted, "-7", "run").unwrap().trim(),
         "⟨result: (7, false)⟩"

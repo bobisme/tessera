@@ -1,4 +1,5 @@
 use std::{fs, path::Path, process::Command};
+use tessera::language::Language;
 use tessera::{Value, composite::Program, parse, types::describe};
 
 #[test]
@@ -72,7 +73,11 @@ f(xs) ←
             .unwrap()
             .contains("report: ⟨total: 11 ∥ unit: ()⟩")
     );
-    assert!(tessera::syntax_tree::parse(body).problems.is_empty());
+    assert!(
+        tessera::syntax_tree::parse(body, Language::Today)
+            .problems
+            .is_empty()
+    );
 }
 
 #[test]

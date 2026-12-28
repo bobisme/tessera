@@ -1,4 +1,5 @@
 use super::*;
+use crate::language::Language;
 use crate::syntax_tree::{NodeKind, Tree};
 
 fn shown(ty: &Type<'_>) -> String {
@@ -266,7 +267,7 @@ fn the_tools_read_the_same_types() {
             let Ok(source) = std::fs::read_to_string(&path) else {
                 continue;
             };
-            let tree = crate::syntax_tree::parse(&source);
+            let tree = crate::syntax_tree::parse(&source, Language::Today);
             for id in stated(&tree) {
                 let text = tree.text(id);
                 let (compiler, tools) = (form(&read(text)), tool_form(&tree, id));

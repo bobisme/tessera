@@ -2,6 +2,7 @@
 //! it does not resolve names, interpret contracts or lower executable graphs.
 
 use crate::{
+    language::Language,
     modules::variants::type_application_head,
     source::{self, Kind, Problem, Token},
 };
@@ -93,6 +94,7 @@ pub struct Node {
 #[derive(Debug)]
 pub struct Tree<'a> {
     pub source: &'a str,
+    pub language: Language,
     pub root: NodeId,
     pub nodes: Vec<Node>,
     /// Comments and documentation, in source order and with original spans.
@@ -253,21 +255,21 @@ impl<'a> Tree<'a> {
 }
 
 /// Parse a snapshot, keeping any declarations that follow malformed ones.
-pub fn parse(text: &str) -> Tree<'_> {
-    parse_scanned(text, source::scan(text))
+pub fn parse(text: &str, language: Language) -> Tree<'_> {
+    parse_scanned(text, language, source::scan(text))
 }
 
 /// Parse a definition whose body can have the statements of a test, such as
 /// `assert x`, and the clauses of a contract.
-pub(crate) fn parse_clauses(text: &str) -> Tree<'_> {
-    parse_with(text, source::scan(text), true)
+pub(crate) fn parse_clauses(text: &str, language: Language) -> Tree<'_> {
+    parse_with(text, language, source::scan(text), true)
 }
 
-pub(crate) fn parse_scanned(text: &str, scan: source::Scan) -> Tree<'_> {
-    parse_with(text, scan, false)
+pub(crate) fn parse_scanned(text: &str, language: Language, scan: source::Scan) -> Tree<'_> {
+    parse_with(text, language, scan, false)
 }
 
-fn parse_with(text: &str, scan: source::Scan, clauses: bool) -> Tree<'_> {
+fn parse_with(text: &str, language: Language, scan: source::Scan, clauses: bool) -> Tree<'_> {
     let (trivia, tokens): (Vec<_>, Vec<_>) = scan
         .tokens
         .into_iter()
@@ -275,6 +277,7 @@ fn parse_with(text: &str, scan: source::Scan, clauses: bool) -> Tree<'_> {
     let mut parser = Parser {
         tree: Tree {
             source: text,
+            language,
             root: 0,
             nodes: vec![],
             trivia,

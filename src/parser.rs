@@ -8,6 +8,7 @@ use super::composite::scalars::{
 use super::composite::{arrays::ArrayOp, stages::Stage};
 use super::{Binary, Graph, Op, SourceSpan};
 use crate::composite::evaluator::Refusal;
+use crate::language::Language;
 use crate::modules::local_types::Role;
 use crate::modules::variants::LinkedTypes;
 use crate::modules::{HostOp, TaskOp};
@@ -620,7 +621,7 @@ fn tokens(
     }
     let mut syntax_problem = None;
     let lambda_code = if has_lambda {
-        let tree = crate::syntax_tree::parse(source);
+        let tree = crate::syntax_tree::parse(source, Language::Today);
         let problem = tree.problems.first();
         syntax_problem = problem.map(|p| format!("line {}: {}", p.line + 1, p.message));
         let index = |offset| token_offsets.partition_point(|span| span.end <= offset);
