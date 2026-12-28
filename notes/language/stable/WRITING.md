@@ -158,7 +158,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   would be worked out in 64 bits first. Back it goes with `I64.from(big)`, an `Option`.
 - An `I64[1..=9]` fits wherever an `I64` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
   `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again. A number written out fits if it lies in the range, `f(4)`, and what fits also fits
-  inside a tuple or an array. `type Day ← I64[1..=7]` gives a range a name.
+  inside a tuple or an array. `type Day ← I64[1..=7]` gives a range a name,
+  and `Day.from(n)` an `Option Day`, for a number that was worked out.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
   match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque type test property`, and in packages
   `replaced deprecated group`, are special only at the start of a
@@ -784,13 +785,15 @@ name does not go unnoticed. The error names all of them with their places, such 
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 CSV *(proposed)*: `(Array Sale).fromCsv(text)` gives a `Result (Array Sale) CsvError`, and `toCsv(sales)` writes a table. The first line has the
-names of the columns, and a field takes the column of its name, wherever it stands. Columns and missing ones are treated as fields in JSON:
-one that the type does not have is ignored. An empty cell is `None` for an `Option`, and an `Err` for a number. A broken rule of the type is an `Err` too.
-The error names the line of the file, where the header is line 1, and the column: `line 3, amount: "8O" is not a number`. A cell in double quotes may hold commas. A cell can be a text, a number, a `Bool`, a `Date` or a case that holds nothing.
+names of the columns, and a field takes the column of its name, wherever it stands. A column that the type
+does not have is ignored. One that is missing is an `Err`, also for an `Option`, unless the field has a default: `returned: Option Date ← None`. An empty cell is `None` for an `Option`, and an `Err` for a number. A broken rule of the type is an `Err` too.
+The error names the line of the file, where the header is line 1, and the column: `line 3, amount: "8O" is not a number`. A cell in double quotes may hold commas. A cell can be a text, a number, a `Bool`, a `Date`, a case that holds nothing,
+or a type of your own with a `parse` below it: `amount: Money` calls `Money.parse(text)`.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera cannot write stands in
 quotes, wherever it stands: `⟨"content-type": String, size: I64⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
-for JSON: `type State ← Open as "open" | OnHold as "on-hold"`, also in an order, `Low as "low" < High as "high"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
+for JSON: `type State ← Open as "open" | OnHold as "on-hold"`, also in an order, `Low as "low" < High as "high"`; `f"{state}"` shows the word
+too, and `State.parse("on-hold")` reads it and gives a `Result`. A case without a word goes by its name. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera

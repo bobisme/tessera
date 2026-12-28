@@ -58,7 +58,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `(Int × Int → Int)` | `(I64, I64) → I64` | `bn-x3gaf` | yes |
 | `((Int, Int) → Int)`: one pair | `((I64, I64)) → I64` | `bn-x3gaf` | yes, **before** the new meaning applies |
 | `Int[1..9]`, pattern `1..9` | `I64[1..=9]`, `1..=9`: the 9 is included today | `bn-371qq` | yes |
-| `toInt[1..9](n)`, which stops if `n` does not fit | compare first: `if 1 ≤ n ≤ 9 then f(n) else ...` | `bn-bo8jt` | hand |
+| `toInt[1..9](n)`, which stops if `n` does not fit | compare first: `if 1 ≤ n ≤ 9 then f(n) else ...`; or `Digit.from(n)`, an `Option`, with `type Digit ← I64[1..=9]` | `bn-bo8jt` | hand |
 | `ErrorSet (A, B)` | `(A \| B)`, also with `IOError` and `String` | `bn-jpuv9` | yes |
 | A record type is a name for its fields | a type of its own | `bn-215o2` | types |
 | Any record can be a `Date` | rules on types: `requires day ≤ daysIn(year, month)` | `bn-10svn` | types |
@@ -185,7 +185,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `Config.fromJsonStrict(text)` refuses unknown fields, for files that people write | `bn-b07mz` |
 | `pub deprecated heavy(...)`: a note at each call, and nothing is rewritten | `bn-eafp9` |
 | Cases with an order: `type Level ← Debug < Info < Warning` | `bn-12huc` |
-| A word for a case in JSON: `Open as "open"` | `bn-1t92s` |
+| A word for a case, in JSON and in text: `Open as "open"`; `State.parse("open")` | `bn-1t92s` |
 | Options of a command line from a type, with `--help`: `Command.fromArgs(cli.args())` *(proposed)* | `bn-34gfw` |
 | `map`, `filter`, `fold` and the others on a `Stream`, `fs.lines`, `io.lines`; all of it in native programs | `bn-1u00k` |
 | `fs.writeLines` and `io.printAll` for a stream; `fs.chunks`, `io.chunks`, `fs.readAt` | `bn-1u00k` |
