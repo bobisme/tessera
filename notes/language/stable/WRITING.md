@@ -822,12 +822,15 @@ Date.make(⟨year, month, day⟩) → Result Date BrokenRule      # as for every
 Date.parse(text) → Result Date DateError        # only the form 2024-02-28, and only days that exist
 addDays(date, n) → Date                         toDays(date) → I64                   # subtract two for the days between
 weekday(date) → I64                             # 1 is Monday; f"{date}" gives 2024-02-28; < compares
-use std.random          # (proposed)
+use std.random
 random.key(42) → random.Key                     # from a number of 0 or more; the same key gives the same numbers at every start
 random.derive(key, label) → Key                 # a key for each draw: random.derive(key, i); one key gives one number, however often you ask
-random.uniformI64(key, lower, upper) → I64      # upper itself never comes up: uniformI64(key, 1, 7) is a die
+random.uniformI64(key, 1..=6) → I64             # one of these numbers
 random.uniformF64(key) → F64                    # from 0 to below 1
-random.systemSeed() → Result Key RandomError    # another key at each start; uses random, the others need no effect
+random.split(key, 100) → Array Key              # a key for each of many draws: random.split(key, 100) → map(roll)
+random.keys(key) → Stream Key e                 # the same keys without an end: random.keys(key) → map(roll) → take(10) → toArray?
+random.systemSeed() → Result I64 RandomError    # another number at each start, for random.key(seed); print it to repeat a run.
+                                                # It uses random, the others need no effect
 use std.regex
 regex.matches(text, pattern) → Bool             # regex.matches("a12", r"^[a-z][0-9]+$") ⇒ true
 regex.split(text, pattern) → Array String       # also regex.replace(text, pattern, new)

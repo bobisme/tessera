@@ -96,6 +96,8 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
 | `toF64(n)`, `toInt(byte)`, `fromRunes(runes)`; `text.parseInt(word)`, `text.parseF64(word)` | `F64.from(n)`, `I64.from(byte)`, `String.from(runes)`; `I64.parse(word)`, `F64.parse(word)` | `bn-spov8` | types |
+| `random.uniformInt(key, 1, 7)`: without the 7 | `random.uniformI64(key, 1..=6)` | `bn-2fswb` | yes |
+| `random.systemSeed()` gives a `Key` | a number, for `random.key(seed)` | `bn-2fswb` | hand |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
 | `Cancelled` in `std.task` | `Canceled` | `bn-2ue95` | yes |
 | `seq.zip(a, b)` gives a `Result`, with an `Err` for unequal lengths; `seq.zipShortest(a, b)` | `zip(a, b)` stops at the shorter one | `bn-2ue95` | hand (1 / 0 / 0); yes for `zipShortest` (5 / 0 / 0) |
@@ -178,6 +180,7 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | `¬a` for `not a`; `fmt` writes `∧`, `∨` and `¬` for `and`, `or` and `not` | `bn-wxvb0` |
 | `BigInt`, whole numbers of any size: `big × 2 + n`, `BigInt.from(a) × b` | `bn-2ejx2` |
 | Comparing with a tolerance: `mean = 2.5 ± 0.01` | `bn-3daez` |
+| `random.keys(key)`, a stream of keys without an end | `bn-2fswb` |
 | A CSV table as rows of a type: `(Array Sale).fromCsv(text)`, `toCsv(sales)` *(proposed)* | `bn-3vt6k` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
