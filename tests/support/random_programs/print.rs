@@ -7,7 +7,17 @@ const IMPORTS: &str = "use std.bits as bits\nuse std.collections as dict\nuse st
 
 /// The text of a program, and for each of its lines the function in it.
 pub fn print(program: &Program) -> (String, Vec<Option<String>>) {
-    let mut out = IMPORTS.to_owned();
+    let mut out = String::new();
+    if program
+        .helpers
+        .iter()
+        .chain(&program.tests)
+        .any(Function::has_tasks)
+    {
+        // Only this makes it a program with effects.
+        out += "use std.task as task\n";
+    }
+    out += IMPORTS;
     let cases = cases()
         .into_iter()
         .map(|(name, holds)| match holds.as_slice() {
@@ -54,9 +64,14 @@ fn len(len: &Len) -> String {
 pub fn ty(kind: &Ty) -> String {
     // An argument of another type.
     let inner = |kind: &Ty| match kind {
-        Ty::Int | Ty::F64 | Ty::Bool | Ty::Text | Ty::Shape | Ty::Tuple(_) | Ty::Record(_) => {
-            ty(kind)
-        }
+        Ty::Int
+        | Ty::F64
+        | Ty::Bool
+        | Ty::Text
+        | Ty::Shape
+        | Ty::Unit
+        | Ty::Tuple(_)
+        | Ty::Record(_) => ty(kind),
         _ => format!("({})", ty(kind)),
     };
     match kind {
@@ -66,6 +81,8 @@ pub fn ty(kind: &Ty) -> String {
         Ty::Text => "String".into(),
         Ty::Shape => "Shape".into(),
         Ty::Param(name) => format!("Type {name}"),
+        Ty::Unit => "Unit".into(),
+        Ty::Ticket(_) => unreachable!("no program states it"),
         Ty::Seq(item) => format!("Seq {}", inner(item)),
         Ty::Vec(item, n) => format!("Vec {} {}", inner(item), len(n)),
         Ty::Grid(item, m, n) => format!("Matrix {} {} {}", inner(item), len(m), len(n)),
@@ -262,6 +279,19 @@ pub fn expr(value: &Expr) -> String {
             )
         }
         Op::Call(name) => call(name),
+        Op::Both => format!("task.both(unit ↦ {}, unit ↦ {}, [])", part(0), part(1)),
+        Op::MapTasks(most) => {
+            let (item, body) = (&value.vars[0], part(1));
+            format!(
+                "task.mapConcurrent({most}, {item} ↦ {body}, {}, [])",
+                part(0)
+            )
+        }
+        Op::Scope => format!("task.scope({})", part(0)),
+        Op::Spawn => format!("task.spawn(unit ↦ {}, [])", part(0)),
+        Op::Join => call("task.join"),
+        Op::Cancel => call("task.cancel"),
+        Op::Yield => "task.yield()".into(),
         Op::MatrixProduct => infix("@"),
         Op::Transpose(true) => call("transpose"),
         Op::Transpose(false) => format!("({} → transpose)", part(0)),

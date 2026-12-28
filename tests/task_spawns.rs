@@ -142,3 +142,62 @@ fn a_scope_that_forgets_tasks_can_be_stopped() {
     let released: usize = stops.iter().map(|[_, released]| released).sum();
     assert!(stopped > 20 && released > 20, "{stopped} {released}");
 }
+
+/// A failure at the call of an array function names its places in lines behind the
+/// message. Tasks and the other failures of the scope come before them, also if a
+/// message has line breaks of its own, and a failure of a cleanup has no such lines.
+#[test]
+fn the_places_of_a_failure_come_last() {
+    let packaged = Packaged::new();
+    let source = r#"
+use std.io
+use std.task
+two(xs: Vec Int 2) → Int ← sum(xs)
+text(n: Int) → Result Int String ← Err(f"line {n}\n  declaration: no")
+fail(kind: Int, xs: Vec Int _) → Int ←
+  match kind
+    0 → two(xs)
+    1 → quotient(1, kind - 1)
+    _ → must(text(kind))
+release(kind, xs, name, outcome) ←
+  _ ← io.printOrFail("release")
+  io.printOrFail(f"{fail(kind, xs)}")
+wait(name: String) → Int ←
+  _ ← task.yield()
+  1
+run(first, second, xs, unit) ←
+  _ ← task.spawn(unit ↦ fail(first, xs), [])
+  task.bracket("a", wait, release(second, xs))
+main(which: String, first: Int, second: Int, xs: Vec Int _) → Int ←
+  match which
+    "scope" → task.scope(run(first, second, xs))
+    "both" → task.both(unit ↦ 1, unit ↦ fail(first, xs), []).1
+    _ → task.bracket("a", x ↦ fail(first, xs), release(second, xs))
+"#;
+    let mut program = packaged.program("places-last", source);
+    (program.effects, program.stock) = (true, false);
+    let kinds = (0..3).flat_map(|first| (0..3).map(move |second| (first, second)));
+    let cases: Vec<_> = kinds
+        .flat_map(|pair| ["scope", "both", "bracket"].map(|which| (which, pair)))
+        .collect();
+    let inputs: Vec<_> = (cases.iter())
+        .map(|(which, (first, second))| format!("[{which:?},{first},{second},[1,2,3]]"))
+        .collect();
+    let inputs: Vec<_> = inputs.iter().map(|input| ("", &**input)).collect();
+    let runs = packaged.compare(&program, &inputs);
+    let mut shown = 0;
+    for (run, (which, (first, second))) in runs.iter().zip(&cases) {
+        let report = diagnostic(run);
+        let message = report["message"].as_str().unwrap();
+        let places = message.contains(".tes:");
+        assert_eq!(places, *first == 0, "{which} {first} {second}: {message}");
+        if (*which, *first) == ("scope", 0) {
+            let task = message.find(" [task root/0]").unwrap();
+            let other = message.find("\nsecondary task failure at root (").unwrap();
+            let place = message.rfind("\n  declaration: ").unwrap();
+            assert!(task < other && other < place, "{message}");
+            shown += 1;
+        }
+    }
+    assert_eq!(shown, 3);
+}

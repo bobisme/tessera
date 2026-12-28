@@ -230,8 +230,31 @@ impl Report {
         self.json = serde_json::Value::Object(fields).to_string();
     }
 
+    /// Where the lines of places begin that `Linked::execution_failure` writes behind
+    /// the message of a failure at the call of an array function, or its end. Another
+    /// failure can have such a line in its text, but only before them.
+    #[inline(never)]
+    fn places(&self) -> usize {
+        // Not `str::find`, whose code is ten times as large.
+        let last = |text: &str, part: &[u8]| {
+            let mut windows = text.as_bytes().windows(part.len());
+            windows.rposition(|window| window == part)
+        };
+        last(&self.json, b"\"array_call_")
+            .and_then(|_| last(&self.message, b"\n  declaration: "))
+            .unwrap_or(self.message.len())
+    }
+
+    /// Only the outermost failure shows its places.
+    fn drop_places(&mut self) {
+        self.message.truncate(self.places());
+        self.annotate("");
+    }
+
+    /// Add this to the message, before the places.
+    #[inline(never)]
     fn annotate(&mut self, text: &str) {
-        self.message.push_str(text);
+        self.message.insert_str(self.places(), text);
         let message = self.message.clone();
         self.edit(|fields| {
             fields.insert("message".into(), message.into());
@@ -248,7 +271,8 @@ impl Report {
     }
 
     /// Add a failure of another task of the same scope.
-    fn secondary(&mut self, path: &str, failure: Self) {
+    fn secondary(&mut self, path: &str, mut failure: Self) {
+        failure.drop_places();
         let mut other = None;
         let mut copy = failure.clone();
         copy.edit(|fields| other = Some(std::mem::take(fields)));
@@ -259,11 +283,14 @@ impl Report {
             "\nsecondary task failure at {path} ({class}): {}",
             failure.message
         ));
+        let has_places = self.places() < self.message.len();
+        let mut places = String::new();
         self.edit(|fields| {
             let mut related = match fields.remove("related") {
                 Some(serde_json::Value::Array(related)) => related,
                 _ => Vec::new(),
             };
+            let known = related.len();
             related.extend(
                 ["declaration", "call"]
                     .iter()
@@ -272,10 +299,15 @@ impl Report {
             if let Some(serde_json::Value::Array(more)) = other.remove("related") {
                 related.extend(more);
             }
+            if has_places {
+                places.extend(related[known..].iter().filter_map(related_place));
+            }
             if !related.is_empty() {
                 fields.insert("related".into(), related.into());
             }
         });
+        self.message.push_str(&places);
+        self.annotate("");
         self.cleanup.push(failure);
     }
 
@@ -304,7 +336,8 @@ impl Report {
         let mut message = self.message;
         let mut json: serde_json::Value = serde_json::from_str(&self.json).ok()?;
         let mut secondary = Vec::with_capacity(self.cleanup.len());
-        for failure in self.cleanup {
+        for mut failure in self.cleanup {
+            failure.drop_places();
             let (text, value) = failure.layout()?;
             let name = value["operation"].as_str().or(value["class"].as_str())?;
             message.push_str(&format!("\n  cleanup ({name}): {text}"));
@@ -316,6 +349,15 @@ impl Report {
         }
         Some((message, json))
     }
+}
+
+/// The line for a place of another failure.
+#[inline(never)]
+fn related_place(place: &serde_json::Value) -> Option<String> {
+    let number = |key| place.get(key).and_then(|number| number.as_u64());
+    let file = place.get("file")?.as_str()?;
+    let (line, start, end) = (number("line")?, number("start")?, number("end")?);
+    Some(format!("\n  related: {file}:{line} bytes {start}..{end}"))
 }
 
 type Sites = [Option<Site<'static>>];

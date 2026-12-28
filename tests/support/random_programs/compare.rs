@@ -177,6 +177,8 @@ pub struct Report {
     pub explained: BTreeMap<String, Difference>,
     /// How often an array of a run had this property.
     pub arrays: BTreeMap<String, usize>,
+    /// Runs that gave a value, and all runs, of functions that reach this.
+    pub reached: BTreeMap<&'static str, [usize; 2]>,
     pub differences: Vec<Difference>,
     /// Where the two evaluators of `run` differ.
     pub twins: Vec<Difference>,
@@ -208,6 +210,10 @@ impl Report {
             .known
             .into_iter()
             .for_each(|(key, n)| *self.known.entry(key).or_default() += n);
+        for (name, [value, all]) in other.reached {
+            let mine = self.reached.entry(name).or_default();
+            *mine = [mine[0] + value, mine[1] + all];
+        }
         self.explained.extend(other.explained);
         self.differences.extend(other.differences);
         self.twins.extend(other.twins);
@@ -247,6 +253,9 @@ impl Report {
         table("refused by the other side", &self.unbuilt, 25);
         table("failures", &self.failures, 40);
         table("operations", &self.operations, 60);
+        let reached = self.reached.iter();
+        let reached = reached.map(|(name, [value, all])| (format!("{name}: {value} of"), *all));
+        table("runs that gave a value and reach", &reached.collect(), 20);
         table(
             "runs that gave a value, with an array argument that",
             &self.arrays,
@@ -356,10 +365,17 @@ impl Tools {
                     refused.extend(found);
                     let before = program.tests.len();
                     program.tests = left.tests.into_iter().chain(right.tests).collect();
+                    if program.tests.len() < before {
+                        continue;
+                    }
+                    // Each half fits, and both together do not.
                     assert!(
-                        program.tests.len() < before,
+                        message.contains("too large for the native backends"),
                         "refused only as a whole: {message}"
                     );
+                    let rest = program.tests.split_off(before / 2);
+                    let why = |test: Function| (test.name, "left out, too large".to_owned());
+                    refused.extend(rest.into_iter().map(why));
                     continue;
                 }
             }
@@ -641,7 +657,13 @@ impl Tools {
                 }
             }
         }
+        let reach: Vec<_> = both.tests.iter().map(|test| reached(&both, test)).collect();
         for (test, input, run, other) in outcomes {
+            for name in &reach[test] {
+                let [value, all] = report.reached.entry(name).or_default();
+                *all += 1;
+                *value += usize::from(run.status == Some(0));
+            }
             if run.status == Some(0) {
                 report.values += 1;
                 lengths(&both.tests[test], &pool, &inputs[input], &mut report.arrays);
@@ -722,6 +744,35 @@ impl Other {
 fn errors(text: &str) -> String {
     let lines = text.lines().filter(|line| !line.contains(": warning: "));
     lines.map(|line| format!("{line}\n")).collect()
+}
+
+/// What a function and the helpers behind it have of recursion and tasks. Whether a
+/// run comes there is not known.
+fn reached(program: &Program, test: &Function) -> Vec<&'static str> {
+    let part = program.only(vec![test.clone()]);
+    let functions = || part.helpers.iter().chain(&part.tests);
+    let mut out = vec![];
+    let named = |word: &str| part.helpers.iter().any(|helper| helper.name.contains(word));
+    let mut recursive = part
+        .helpers
+        .iter()
+        .filter(|helper| helper.name.starts_with("rec"));
+    out.extend(named("rec").then_some("a recursive function"));
+    out.extend(named("back").then_some("two that call each other"));
+    let tree = recursive.any(|helper| helper.params[0].1 == Ty::Shape);
+    out.extend(tree.then_some("recursion over a tree"));
+    let has = |wanted: &dyn Fn(&Op) -> bool| {
+        let mut found = false;
+        functions().for_each(|function| function.body.visit(&mut |e| found |= wanted(&e.op)));
+        found
+    };
+    out.extend(has(&|op| *op == Op::Both).then_some("task.both"));
+    out.extend(has(&|op| matches!(op, Op::MapTasks(_))).then_some("task.mapConcurrent"));
+    out.extend(has(&|op| *op == Op::Spawn).then_some("task.spawn"));
+    out.extend(has(&|op| *op == Op::Cancel).then_some("task.cancel"));
+    let tasks = functions().any(Function::has_tasks);
+    out.extend((tasks && named("rec")).then_some("recursion and tasks"));
+    out
 }
 
 /// Count what the arrays of a run were like, each property once for the run.

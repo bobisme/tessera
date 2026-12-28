@@ -31,6 +31,9 @@ pub enum Ty {
     Shape,
     /// A type parameter of a helper.
     Param(&'static str),
+    Unit,
+    /// A child task that will have a value of this type.
+    Ticket(Box<Ty>),
 }
 
 /// The cases of [`Ty::Shape`] and what they hold.
@@ -224,6 +227,17 @@ pub enum Op {
     /// condition, the result, and both in the next round.
     Shrinking,
     Call(String),
+    /// Two expressions as tasks beside each other.
+    Both,
+    /// `map` with at most this many tasks at a time.
+    MapTasks(usize),
+    /// A call without its last argument, which is `()`: the body of a scope.
+    Scope,
+    Spawn,
+    /// The value of a child, or none if it was canceled.
+    Join,
+    Cancel,
+    Yield,
     MatrixProduct,
     /// As a call, or as a stage.
     Transpose(bool),
@@ -275,6 +289,17 @@ impl Expr {
 
     pub fn name(name: &str, ty: Ty) -> Self {
         Self::new(ty, Op::Name(name.into()), vec![])
+    }
+
+    /// Whether some length of this value comes from an array that is written out.
+    pub fn written(&self) -> bool {
+        match self.op {
+            Op::Items(_) => self.ty.any(&Ty::is_array),
+            _ => {
+                let array = |part: &&Expr| part.ty.any(&Ty::is_array);
+                self.parts.iter().filter(array).any(Expr::written)
+            }
+        }
     }
 
     pub fn visit(&self, see: &mut impl FnMut(&Expr)) {
@@ -369,6 +394,15 @@ impl Function {
         let mut found = false;
         self.body
             .visit(&mut |e| found |= matches!(&e.op, Op::Name(name) if name == wanted));
+        found
+    }
+
+    /// Whether it starts tasks itself.
+    pub fn has_tasks(&self) -> bool {
+        let mut found = false;
+        self.body.visit(&mut |e| {
+            found |= matches!(e.op, Op::Both | Op::MapTasks(_) | Op::Scope | Op::Spawn);
+        });
         found
     }
 

@@ -65,6 +65,11 @@ fn meets_the_marks(total: &Report) {
     let [accepted, built, values] = total.shares();
     let good = accepted > 70.0 && built > 90.0 && (55.0..90.0).contains(&values);
     assert!(good, "{}", total.show());
+    // Without these, nothing would say that recursion and tasks are still tried.
+    for name in ["a recursive function", "task.spawn"] {
+        let values = total.reached.get(name).map_or(0, |[values, _]| *values);
+        assert!(values > 0, "no value came through {name}\n{}", total.show());
+    }
 }
 
 #[test]

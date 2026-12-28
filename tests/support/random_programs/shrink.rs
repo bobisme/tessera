@@ -83,7 +83,8 @@ fn functions(function: &Function) -> Vec<Function> {
     for at in 0..function.params.len() {
         let unused = !function.names(&function.params[at].0);
         // Only `main` calls a function under test, with what it asks for.
-        if unused && function.name.starts_with('f') {
+        let tested = function.name.starts_with('f') || function.name.starts_with("direct");
+        if unused && tested {
             let mut less = function.clone();
             less.params.remove(at);
             out.push(less);

@@ -186,7 +186,9 @@ fn datum(random: &mut Random, ty: &Ty, lengths: &[usize], named: [usize; 2], edg
                     .collect(),
             )
         }
-        Ty::Result(..) | Ty::Shape | Ty::Param(_) => unreachable!("not in the pool"),
+        Ty::Result(..) | Ty::Shape | Ty::Param(_) | Ty::Unit | Ty::Ticket(_) => {
+            unreachable!("not in the pool")
+        }
     }
 }
 
@@ -198,6 +200,9 @@ pub fn program(seed: u64, tests: usize) -> Program {
         names: 0,
         dense: false,
         exact: false,
+        // One task makes the whole file a program with effects.
+        tasks: seed.is_multiple_of(3),
+        recursion: None,
     };
     for at in 0..5 {
         let helper = maker.helper(at);
@@ -207,8 +212,19 @@ pub fn program(seed: u64, tests: usize) -> Program {
         let helper = maker.kernel(at);
         maker.helpers.push(helper);
     }
+    for at in 0..4 {
+        let helpers = maker.recursive(at);
+        maker.helpers.extend(helpers);
+    }
+    if maker.tasks {
+        for at in 0..3 {
+            let helpers = maker.scoped(at);
+            maker.helpers.extend(helpers);
+        }
+    }
     let pool = pool();
     let mut tests: Vec<_> = (0..tests).map(|at| maker.test(at, &pool)).collect();
+    tests.extend(maker.direct(&pool));
     let mut twins = vec![];
     for at in 0..tests.len().div_ceil(15) {
         twins.push((tests.len(), tests.len() + 1));
@@ -397,6 +413,23 @@ struct Maker {
     dense: bool,
     /// The next expression needs exactly its type, not one that can be read as it.
     exact: bool,
+    /// Whether expressions may start tasks.
+    tasks: bool,
+    /// The function that the body being made can call.
+    recursion: Option<Recursion>,
+}
+
+/// A recursive function while its body is made.
+#[derive(Clone)]
+struct Recursion {
+    /// The function to call: the same one, or its partner.
+    name: String,
+    params: Vec<Ty>,
+    result: Ty,
+    /// The smaller part that a call gets.
+    smaller: String,
+    /// Calls that may still be written. Each can double the work of a level.
+    left: usize,
 }
 
 /// What stands for the names in the signature of a helper.
@@ -611,6 +644,41 @@ impl Maker {
         self.function(format!("f{at}"), params)
     }
 
+    /// A test for each function that calls itself or opens a scope, which does
+    /// nothing else. In a larger test, a failure beside the call often hides it.
+    fn direct(&mut self, pool: &[(&'static str, Ty)]) -> Vec<Function> {
+        let special = |name: &str| {
+            name.starts_with("rec") && !name.ends_with("back") || name.starts_with("scoped")
+        };
+        let helpers = self.helpers.iter();
+        let helpers: Vec<_> = helpers.filter(|it| special(&it.name)).cloned().collect();
+        let given = |(name, ty): &(&str, Ty)| ((*name).to_owned(), ty.clone());
+        let params: Vec<_> = pool.iter().map(given).collect();
+        let mut out = vec![];
+        for (at, helper) in helpers.into_iter().enumerate() {
+            self.scope.clone_from(&params);
+            let args = helper.params.iter();
+            let args = args.map(|(_, ty)| self.expr(ty, 1)).collect();
+            self.scope.clear();
+            let value = Expr::new(helper.result.clone(), Op::Call(helper.name), args);
+            let mut used = vec![];
+            value.visit(&mut |e| {
+                if let Op::Name(name) = &e.op {
+                    used.push(name.clone());
+                }
+            });
+            let params = params.iter().filter(|(name, _)| used.contains(name));
+            out.push(Function {
+                name: format!("direct{at}"),
+                params: params.cloned().collect(),
+                result: helper.result,
+                body: Block::plain(value),
+                shorter: None,
+            });
+        }
+        out
+    }
+
     fn helper(&mut self, at: usize) -> Function {
         self.scope.clear();
         let count = 1 + self.random.below(3);
@@ -625,6 +693,285 @@ impl Maker {
             params.push((format!("p{index}"), ty));
         }
         self.function(format!("help{at}"), params)
+    }
+
+    /// A function that calls itself, or two that call each other. The first
+    /// parameter gets smaller: a list by its rest, a [`Ty::Shape`] by the items of a
+    /// group. The other parameters can grow.
+    fn recursive(&mut self, at: usize) -> Vec<Function> {
+        let tasks = std::mem::take(&mut self.tasks);
+        self.scope.clear();
+        let tree = self.random.chance(35);
+        let first = if tree {
+            Ty::Shape
+        } else {
+            let items = [
+                Ty::Int,
+                Ty::Int,
+                Ty::Text,
+                seq(Ty::Int),
+                vec_of(Ty::Int, Len::Any),
+            ];
+            seq(self.random.pick(&items).clone())
+        };
+        // No name of a length is allowed here.
+        let mut params = vec![first];
+        for _ in 0..1 + self.random.below(2) {
+            // A number shows what became of each level.
+            let number = self.random.chance(35);
+            params.push(if number {
+                Ty::Int
+            } else {
+                self.ty(1).unnamed()
+            });
+        }
+        let result = if self.random.chance(55) {
+            params[1].clone()
+        } else {
+            self.ty(1).unnamed()
+        };
+        let names = if self.random.chance(25) {
+            vec![format!("rec{at}"), format!("rec{at}back")]
+        } else {
+            vec![format!("rec{at}")]
+        };
+        let count = names.len();
+        let mut out = vec![];
+        for (which, name) in names.iter().enumerate() {
+            let params: Vec<_> = params
+                .iter()
+                .enumerate()
+                .map(|(at, ty)| (format!("p{at}"), ty.clone()))
+                .collect();
+            self.scope.clone_from(&params);
+            let target = Recursion {
+                name: names[(which + 1) % count].clone(),
+                params: params.iter().map(|(_, ty)| ty.clone()).collect(),
+                result: result.clone(),
+                smaller: String::new(),
+                left: 2,
+            };
+            let body = if tree {
+                self.over_tree(&target)
+            } else {
+                self.over_list(&target)
+            };
+            self.recursion = None;
+            self.scope.clear();
+            out.push(Function {
+                name: name.clone(),
+                params,
+                result: result.clone(),
+                body: Block {
+                    lets: vec![],
+                    value: body.into(),
+                },
+                shorter: None,
+            });
+        }
+        self.tasks = tasks;
+        out
+    }
+
+    fn over_list(&mut self, target: &Recursion) -> Body {
+        let list = target.params[0].clone();
+        let item = list.item().expect("a list");
+        let end = self.block(&target.result, 0, 2);
+        let (first, rest) = (self.fresh("m"), self.fresh("m"));
+        self.scope.push((first.clone(), item));
+        self.scope.push((rest.clone(), list.clone()));
+        self.recursion = Some(Recursion {
+            smaller: rest.clone(),
+            ..target.clone()
+        });
+        // One call for certain, and perhaps another one somewhere in the rest.
+        let call = self.again(2).expect("a call is left");
+        let mut block = self.after(call, &target.result);
+        if self.random.chance(30) {
+            // A tail call.
+            let call = self.again(2);
+            block = Block::plain(call.unwrap_or_else(|| self.expr(&target.result, 1)));
+        }
+        Body::Match(
+            Expr::name("p0", list),
+            vec![(Pattern::Empty, end), (Pattern::First(first, rest), block)],
+        )
+    }
+
+    fn over_tree(&mut self, target: &Recursion) -> Body {
+        let outside = self.scope.len();
+        let mut arms = vec![];
+        for (case, holds) in cases() {
+            let names: Vec<_> = holds.iter().map(|_| self.fresh("m")).collect();
+            self.scope
+                .extend(names.iter().cloned().zip(holds.iter().cloned()));
+            let block = if case == "Group" {
+                let items = Expr::name(&names[0], seq(Ty::Shape));
+                let item = self.fresh("i");
+                self.scope.push((item.clone(), Ty::Shape));
+                self.recursion = Some(Recursion {
+                    smaller: item.clone(),
+                    ..target.clone()
+                });
+                let state = target.params[1] == target.result && self.random.chance(40);
+                let value = if state {
+                    // The state goes through the group.
+                    let so_far = self.fresh("z");
+                    self.scope.push((so_far.clone(), target.result.clone()));
+                    let mut call = self.again(1).expect("a call is left");
+                    call.parts[1] = Expr::name(&so_far, target.result.clone());
+                    self.scope.truncate(self.scope.len() - 2);
+                    let start = Expr::name("p1", target.result.clone());
+                    let parts = vec![items, start, call];
+                    Expr::bind(target.result.clone(), Op::Fold, &[&so_far, &item], parts)
+                } else {
+                    let call = self.again(1).expect("a call is left");
+                    self.scope.pop();
+                    let all = seq(target.result.clone());
+                    Expr::bind(all, Op::Map, &[&item], vec![items, call])
+                };
+                self.recursion = None;
+                self.after(value, &target.result)
+            } else {
+                self.block(&target.result, 0, 2)
+            };
+            self.scope.truncate(outside);
+            arms.push((Pattern::Case(case, names), block));
+        }
+        Body::Match(Expr::name("p0", Ty::Shape), arms)
+    }
+
+    /// A block that has this value in its first line.
+    fn after(&mut self, value: Expr, result: &Ty) -> Block {
+        let name = self.fresh("a");
+        self.scope.push((name.clone(), value.ty.clone()));
+        let mut block = self.block(result, 1, 2);
+        self.scope.pop();
+        block.lets.insert(
+            0,
+            Let {
+                name,
+                ty: None,
+                value: Body::Plain(value),
+            },
+        );
+        block
+    }
+
+    /// A call of the function whose body this is, with a smaller first argument.
+    fn again(&mut self, depth: usize) -> Option<Expr> {
+        let mut target = self.recursion.take()?;
+        let seen = self.scope.iter().any(|(name, _)| *name == target.smaller);
+        if target.left == 0 || !seen {
+            self.recursion = Some(target);
+            return None;
+        }
+        target.left -= 1;
+        let mut parts = vec![Expr::name(&target.smaller, target.params[0].clone())];
+        // Its arguments call nothing again.
+        for ty in &target.params[1..] {
+            parts.push(self.expr(ty, depth.saturating_sub(1)));
+        }
+        let call = Expr::new(target.result.clone(), Op::Call(target.name.clone()), parts);
+        self.recursion = Some(target);
+        Some(call)
+    }
+
+    /// A function that starts children, gives way, cancels some and joins them in
+    /// some order, and one that opens a scope for it.
+    fn scoped(&mut self, at: usize) -> Vec<Function> {
+        self.scope.clear();
+        let mut params: Vec<_> = (0..1 + self.random.below(3))
+            .map(|at| (format!("p{at}"), self.ty(1).unnamed()))
+            .collect();
+        self.scope.clone_from(&params);
+        let mut lets = vec![];
+        let mut line = |name: String, ty: Ty, op: Op, parts: Vec<Expr>| {
+            lets.push(Let {
+                name,
+                ty: None,
+                value: Body::Plain(Expr::new(ty, op, parts)),
+            });
+        };
+        let mut children: Vec<(String, Ty)> = vec![];
+        for _ in 0..2 + self.random.below(2) {
+            let ty = self.ty(1).unnamed();
+            // One child that fails hides what the others do.
+            let depth = self.random.below(3);
+            let value = self.expr(&ty, depth);
+            let name = self.fresh("c");
+            line(
+                name.clone(),
+                Ty::Ticket(ty.clone().into()),
+                Op::Spawn,
+                vec![value],
+            );
+            children.push((name, ty));
+            // A cancel shows whether the child has run by then.
+            let gives_way = self.random.chance(45);
+            if gives_way {
+                line("_".into(), Ty::Unit, Op::Yield, vec![]);
+            }
+            if self.random.chance(if gives_way { 55 } else { 25 }) {
+                let (name, ty) = self.random.pick(&children).clone();
+                let child = Expr::name(&name, Ty::Ticket(ty.into()));
+                line("_".into(), Ty::Unit, Op::Cancel, vec![child]);
+            }
+        }
+        // Each child once, in some order. One may be left to the end of the scope.
+        let mut parts = vec![];
+        while !children.is_empty() {
+            let (name, ty) = children.remove(self.random.below(children.len()));
+            if parts.is_empty() || self.random.chance(90) {
+                let child = Expr::name(&name, Ty::Ticket(ty.clone().into()));
+                parts.push(Expr::new(option(ty), Op::Join, vec![child]));
+            }
+        }
+        let own = self.ty(1).unnamed();
+        parts.push(self.expr(&own, 1));
+        let result = Ty::Tuple(parts.iter().map(|part| part.ty.clone()).collect());
+        self.scope.clear();
+        let call = Expr::new(
+            result.clone(),
+            Op::Call(format!("work{at}")),
+            params
+                .iter()
+                .map(|(name, ty)| Expr::name(name, ty.clone()))
+                .collect(),
+        );
+        let open = Function {
+            name: format!("scoped{at}"),
+            params: params.clone(),
+            result: result.clone(),
+            body: Block::plain(Expr::new(result.clone(), Op::Scope, vec![call])),
+            shorter: None,
+        };
+        params.push(("unit".into(), Ty::Unit));
+        let value = Body::Plain(Expr::new(result.clone(), Op::Tuple, parts)).into();
+        let work = Function {
+            name: format!("work{at}"),
+            params,
+            result,
+            body: Block { lets, value },
+            shorter: None,
+        };
+        vec![work, open]
+    }
+
+    /// A call of a function that calls itself or opens a scope. Their results have
+    /// types that expressions seldom ask for.
+    fn special(&mut self, depth: usize) -> Option<Expr> {
+        let wanted =
+            |name: &str| name.starts_with("rec") || self.tasks && name.starts_with("scoped");
+        let all = self.helpers.iter().filter(|helper| wanted(&helper.name));
+        let all: Vec<_> = all.cloned().collect();
+        if all.is_empty() {
+            return None;
+        }
+        let helper = self.random.pick(&all).clone();
+        let args = helper.params.iter();
+        let args = args.map(|(_, ty)| self.expr(ty, depth.min(2))).collect();
+        Some(Expr::new(helper.result, Op::Call(helper.name), args))
     }
 
     /// The same body as a function of arrays only, and beside a text, which
@@ -736,6 +1083,19 @@ impl Maker {
         let outside = self.scope.len();
         let mut lines = vec![];
         for _ in 0..self.random.below(lets + 1) {
+            if lets == 2
+                && self.random.chance(18)
+                && let Some(value) = self.special(depth)
+            {
+                let name = self.fresh("a");
+                self.scope.push((name.clone(), value.ty.clone()));
+                lines.push(Let {
+                    name,
+                    ty: None,
+                    value: Body::Plain(value),
+                });
+                continue;
+            }
             let mut ty = self.ty(1);
             let said = self.random.chance(35);
             if said {
@@ -906,6 +1266,13 @@ impl Maker {
             return step;
         }
         if !self.dense {
+            let fits = |target: &Recursion| target.result == *ty && target.left > 0;
+            if self.recursion.as_ref().is_some_and(fits)
+                && self.random.chance(35)
+                && let Some(call) = self.again(depth)
+            {
+                return call;
+            }
             if self.random.chance(12) {
                 let condition = self.expr(&Ty::Bool, depth - 1);
                 self.exact = exact;
@@ -1015,8 +1382,15 @@ impl Maker {
             },
             _ => return None,
         };
-        let parts = parts.iter().map(|ty| self.expr(ty, less)).collect();
-        Some(Expr::new(ty.clone(), op, parts))
+        let known = self.length();
+        let mut values: Vec<_> = parts.iter().map(|ty| self.expr(ty, less)).collect();
+        if inner == Len::Any && values.iter().any(Expr::written) {
+            // Written ones would each have a length of their own.
+            let fixed =
+                |ty: &Ty| ty.with_lengths(&mut |len| if len == inner { known } else { len });
+            values = parts.iter().map(|ty| self.expr(&fixed(ty), less)).collect();
+        }
+        Some(Expr::new(ty.clone(), op, values))
     }
 
     /// An operation that only moves cells, and the type of what it is given.
@@ -1088,6 +1462,10 @@ impl Maker {
     fn call(&mut self, ty: &Ty, depth: usize) -> Option<Expr> {
         let mut fitting = vec![];
         for (at, helper) in self.helpers.iter().enumerate() {
+            // One that starts tasks has an effect, which a recursive one cannot have.
+            if !self.tasks && self.starts_tasks(helper) || helper.name.starts_with("work") {
+                continue;
+            }
             let mut meaning = Meaning::default();
             let fits = meaning.meets(&helper.result, ty);
             // An array for a type parameter has to be there with exactly its type.
@@ -1127,12 +1505,36 @@ impl Maker {
                             len
                         }
                     });
-                    self.expr(&wider, depth - 1)
+                    self.unwritten(&wider, &wanted, depth - 1)
                 }
                 _ => self.expr(&wanted, depth - 1),
             });
         }
         Some(Expr::new(ty.clone(), Op::Call(helper.name), args))
+    }
+
+    /// An array as `wider`, whose length only the run knows. `check` knows the length
+    /// of one that is written out and refuses it if it does not fit, so then `ty`.
+    fn unwritten(&mut self, wider: &Ty, ty: &Ty, depth: usize) -> Expr {
+        let value = self.expr(wider, depth);
+        if value.written() {
+            self.expr(ty, depth)
+        } else {
+            value
+        }
+    }
+
+    fn starts_tasks(&self, function: &Function) -> bool {
+        // A recursive one has no effects, and may call itself.
+        if function.name.starts_with("rec") {
+            return false;
+        }
+        let calls = function.calls();
+        let mut others = self
+            .helpers
+            .iter()
+            .filter(|other| calls.contains(&other.name));
+        function.has_tasks() || others.any(|other| self.starts_tasks(other))
     }
 
     /// A grid whose rows can stand for this list.
@@ -1287,10 +1689,13 @@ impl Maker {
         let fixed = |ty: &Ty| matches!(ty, Ty::Vec(_, Len::Fixed(_)) | Ty::Grid(..));
         let wider = body.with_lengths(&mut |_| Len::Any);
         let loose = body.any(&fixed) && self.random.chance(45);
-        let body = if loose { &wider } else { body };
-        // `tryFold` returns the state inside a Result.
-        self.exact = body == state;
-        let body = self.inside(&[(&so_far, state), (&item, &item_ty)], body, depth - 1);
+        let vars = [(&so_far, state), (&item, &item_ty)];
+        let step = loose.then(|| self.inside(&vars, &wider, depth - 1));
+        let body = step.filter(|step| !step.written()).unwrap_or_else(|| {
+            // `tryFold` returns the state inside a Result.
+            self.exact = body == state;
+            self.inside(&vars, body, depth - 1)
+        });
         Expr::bind(ty.clone(), op, &[&so_far, &item], vec![source, start, body])
     }
 
@@ -1331,6 +1736,7 @@ impl Maker {
             _ => end,
         };
         let result = self.inside(&vars, ty, less);
+        self.exact = true;
         let next = self.inside(&vars, &state, less);
         let lower = match self.random.below(12) {
             0 => k,
@@ -1361,7 +1767,11 @@ impl Maker {
         let less = depth - 1;
         let new = |op, parts| Expr::new(ty.clone(), op, parts);
         if !self.dense && self.random.chance(4) {
-            return self.shrinking(ty, depth);
+            // A recursive call in each of its rounds would take forever.
+            let recursion = self.recursion.take();
+            let value = self.shrinking(ty, depth);
+            self.recursion = recursion;
+            return value;
         }
         match ty {
             Ty::Int | Ty::F64 if self.dense => {
@@ -1535,10 +1945,13 @@ impl Maker {
                 }
                 _ => self.either(ty, ok, error, less),
             },
-            Ty::Tuple(items) => new(
-                Op::Tuple,
-                items.iter().map(|ty| self.expr(ty, less)).collect(),
-            ),
+            Ty::Tuple(items) => {
+                let both = self.tasks && items.len() == 2 && self.random.chance(45);
+                new(
+                    if both { Op::Both } else { Op::Tuple },
+                    items.iter().map(|ty| self.expr(ty, less)).collect(),
+                )
+            }
             Ty::Record(fields) => {
                 if self.random.chance(30)
                     && let Some(whole) = self.known(ty, true).first()
@@ -1581,7 +1994,7 @@ impl Maker {
                     holds.iter().map(|ty| self.expr(ty, less)).collect(),
                 )
             }
-            Ty::Param(_) => unreachable!("replaced before"),
+            Ty::Param(_) | Ty::Unit | Ty::Ticket(_) => unreachable!("no expression has it"),
         }
     }
 
@@ -1746,7 +2159,12 @@ impl Maker {
         match self.random.below(16) {
             0..=3 => {
                 let of = self.items();
-                self.over(Op::Map, ty, &of, None, item, depth)
+                let op = if self.tasks && self.random.chance(35) {
+                    Op::MapTasks(1 + self.random.below(3))
+                } else {
+                    Op::Map
+                };
+                self.over(op, ty, &of, None, item, depth)
             }
             4 if !item.is_array() || !self.known(ty, true).is_empty() => {
                 self.over(Op::Filter, ty, ty, None, &Ty::Bool, depth)
@@ -1872,7 +2290,7 @@ impl Maker {
                 new(Op::Dict, vec![self.literal_of(&pair, depth)])
             }
             Ty::Shape => new(Op::Case("Circle"), vec![self.expr(&Ty::Int, depth)]),
-            Ty::Param(_) => unreachable!("replaced before"),
+            Ty::Param(_) | Ty::Unit | Ty::Ticket(_) => unreachable!("no expression has it"),
         }
     }
 }
