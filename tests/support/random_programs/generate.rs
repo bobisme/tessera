@@ -1192,6 +1192,13 @@ impl Maker {
                         }),
                     );
                 }
+                // A stop, so not too often.
+                Ty::Option(item) | Ty::Result(item, _)
+                    if **item == *ty
+                        && (matches!(have, Ty::Result(..)) || self.random.chance(25)) =>
+                {
+                    found.push(Expr::new(ty.clone(), Op::Must, vec![whole]));
+                }
                 Ty::Option(item) if **item == *ty => {
                     let other = if depth == 0 {
                         self.literal(ty)

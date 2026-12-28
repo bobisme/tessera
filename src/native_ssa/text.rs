@@ -20,6 +20,8 @@ pub(crate) enum Helper {
     Release,
     /// Take an owner and append a part.
     Extend,
+    /// The address and length of a copy, for the words of a failure.
+    Keep,
 }
 
 const LOAN: (Type, Param) = (Type::TEXT, Param::Read);
@@ -34,7 +36,7 @@ pub(crate) const OWNED_TEXT: ResultMode = ResultMode::Allocate {
 const OWNED: (Type, ResultMode) = (Type::TEXT, OWNED_TEXT);
 
 impl Helper {
-    const ALL: [Self; 12] = [
+    const ALL: [Self; 13] = [
         Self::Length,
         Self::Slice,
         Self::SplitCount,
@@ -47,6 +49,7 @@ impl Helper {
         Self::Copy,
         Self::Release,
         Self::Extend,
+        Self::Keep,
     ];
 
     fn spec(self) -> (&'static str, Signature, Contract) {
@@ -123,6 +126,12 @@ impl Helper {
                 &[OWNED, (Type::BOOL, ResultMode::Scalar)],
                 &[Effect::ReadMemory, Effect::WriteMemory, Effect::Host],
             ),
+            Self::Keep => (
+                "nc_utf8_keep_v1",
+                &[LOAN],
+                &[NUMBER, NUMBER],
+                &[Effect::ReadMemory, Effect::Host],
+            ),
         };
         let signature = Signature {
             params: params.iter().map(|p| p.0).collect(),
@@ -155,7 +164,20 @@ impl Helper {
 
 /// Whether a program appends to an owner of text.
 pub(crate) fn uses_extend(module: Verified<'_>) -> bool {
-    let (name, ..) = Helper::Extend.spec();
+    uses(module, Helper::Extend)
+}
+
+/// Whether a program can stop with a text that it makes.
+pub(crate) fn uses_keep(module: Verified<'_>) -> bool {
+    let mut functions = module.functions.iter();
+    uses(module, Helper::Keep) || functions.any(|f| f.body.is_none() && f.name == KEEP_ERROR)
+}
+
+/// The same for an I/O failure, whose text only the host knows.
+pub(crate) const KEEP_ERROR: &str = "nc_effect_keep_error_v1";
+
+fn uses(module: Verified<'_>, helper: Helper) -> bool {
+    let (name, ..) = helper.spec();
     let functions = &module.functions;
     functions.iter().any(|f| f.body.is_none() && f.name == name)
 }

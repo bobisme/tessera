@@ -4,6 +4,7 @@ use super::{
     super::{
         Interpolation, Sum,
         repetition::{NEGATIVE_START, NOT_SMALLER, Repetition},
+        sums,
     },
     aggregate::Lane,
     layouts::Layouts,
@@ -73,6 +74,14 @@ pub(super) enum Operation<'a> {
         /// reads again, or to an empty text if every part is a text already.
         extend: Option<FunctionId>,
         refused: SiteId,
+    },
+    /// The value of an `Ok`, whose operation has stopped the program otherwise.
+    Given,
+    /// The value of an `Ok` or `Some`, or a failure at this site.
+    Must {
+        stop: SiteId,
+        /// How to show an `Err`. A `None` has a message of its own.
+        error: Option<ErrorText>,
     },
     /// The concatenation of a static list of sequences. It extends the first
     /// one in place when nothing reads that again.
@@ -154,6 +163,24 @@ pub(super) struct Show {
     /// Where the invocation reports a text that it cannot write, if it holds
     /// I/O failures.
     pub(super) host: Option<SiteId>,
+}
+
+/// How the text of an error gets into the report of a failure. Each function gives
+/// an address and a length, which the failure names.
+#[derive(Clone)]
+pub(super) enum ErrorText {
+    /// The error is the text.
+    Text(FunctionId),
+    /// An I/O failure, whose text the host makes.
+    Io(FunctionId),
+    /// Any other error is shown as in an f-string first.
+    Made {
+        /// The error stands in the place of the source of the step.
+        parts: Vec<Part<'static>>,
+        concat: FunctionId,
+        keep: FunctionId,
+        refused: SiteId,
+    },
 }
 
 #[derive(Clone)]
@@ -326,6 +353,40 @@ fn show(
         layout,
         callee,
         host,
+    })
+}
+
+/// What an f-string shows for a value of this type.
+fn shown_value(
+    slot: usize,
+    kind: &Kind,
+    step: &Step,
+    origin: &Origin,
+    layouts: &Layouts<'_>,
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<Vec<Part<'static>>, ExecutionFailure> {
+    let helper = match kind {
+        Kind::String => return Ok(vec![Part::Text(slot)]),
+        Kind::Rune => RowsHelper::FormatRune,
+        Kind::Bool => RowsHelper::FormatBool,
+        Kind::F32 => RowsHelper::FormatF32,
+        Kind::Real => RowsHelper::FormatReal,
+        Kind::Timestamp => RowsHelper::FormatInt,
+        kind if kind.whole() => RowsHelper::FormatInt,
+        Kind::IoError | Kind::RandomSeedError if layouts.host() => {
+            let (callee, failure) = effects::error_text(origin, step.op.name(), module, contracts)?;
+            return Ok(vec![Part::Error(callee, failure, slot)]);
+        }
+        kind => {
+            let show = show(slot, kind, step, origin, layouts, module, contracts)?;
+            return Ok(vec![Part::Show(show)]);
+        }
+    };
+    let text = Part::Format(rows::declare(helper, module, contracts)?, slot);
+    Ok(match kind {
+        Kind::Timestamp => vec![Part::Literal("Timestamp("), text, Part::Literal("ns)")],
+        _ => vec![text],
     })
 }
 
@@ -594,47 +655,17 @@ pub(super) fn operation<'a>(
         ScalarOp::Interpolate(parts) => {
             let mut shown = Vec::with_capacity(parts.len());
             for part in parts {
-                let slot = match part {
-                    Interpolation::Text(text) => {
-                        shown.push(Part::Literal(text));
-                        continue;
-                    }
-                    Interpolation::Value(slot) => *slot,
-                };
-                let mut around = None;
-                let helper = match &plan.slots[slot] {
-                    Kind::String => {
-                        shown.push(Part::Text(slot));
-                        continue;
-                    }
-                    Kind::Rune => RowsHelper::FormatRune,
-                    Kind::Bool => RowsHelper::FormatBool,
-                    Kind::F32 => RowsHelper::FormatF32,
-                    Kind::Real => RowsHelper::FormatReal,
-                    kind if kind.whole() => RowsHelper::FormatInt,
-                    Kind::Timestamp => {
-                        around = Some(["Timestamp(", "ns)"]);
-                        RowsHelper::FormatInt
-                    }
-                    Kind::IoError | Kind::RandomSeedError if layouts.host() => {
-                        let (callee, failure) =
-                            effects::error_text(origin, step.op.name(), module, contracts)?;
-                        shown.push(Part::Error(callee, failure, slot));
-                        continue;
-                    }
-                    kind => {
-                        shown.push(Part::Show(show(
-                            slot, kind, step, origin, layouts, module, contracts,
-                        )?));
-                        continue;
-                    }
-                };
-                let text = Part::Format(rows::declare(helper, module, contracts)?, slot);
-                match around {
-                    Some([before, after]) => {
-                        shown.extend([Part::Literal(before), text, Part::Literal(after)]);
-                    }
-                    None => shown.push(text),
+                match part {
+                    Interpolation::Text(text) => shown.push(Part::Literal(text)),
+                    &Interpolation::Value(slot) => shown.extend(shown_value(
+                        slot,
+                        &plan.slots[slot],
+                        step,
+                        origin,
+                        layouts,
+                        module,
+                        contracts,
+                    )?),
                 }
             }
             let parts = shown;
@@ -647,6 +678,39 @@ pub(super) fn operation<'a>(
                 extend,
                 concat: rows::declare(RowsHelper::Concat, module, contracts)?,
                 refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
+            }
+        }
+        ScalarOp::Sum(Sum::Must) => {
+            let error = match input {
+                Kind::Result(_, error) if **error != Kind::Bottom => Some(error.as_ref()),
+                _ => None,
+            };
+            let Some(error) = error else {
+                let message = format!("{}{}", sums::MUST, sums::NO_VALUE);
+                let stop = site(module, FailureClass::Precondition, Some(&message))?;
+                return Ok(Some(Operation::Must { stop, error: None }));
+            };
+            let class = match error {
+                Kind::IoError => FailureClass::HostOperation,
+                _ => FailureClass::Precondition,
+            };
+            let error = match error {
+                Kind::IoError if layouts.host() => {
+                    ErrorText::Io(effects::keep_error(module, contracts)?)
+                }
+                Kind::String => ErrorText::Text(text(TextHelper::Keep, module, contracts)?),
+                error => ErrorText::Made {
+                    parts: shown_value(
+                        step.src, error, step, origin, layouts, module, contracts,
+                    )?,
+                    concat: rows::declare(RowsHelper::Concat, module, contracts)?,
+                    keep: text(TextHelper::Keep, module, contracts)?,
+                    refused: site(module, FailureClass::HostAbort, Some(REFUSED))?,
+                },
+            };
+            Operation::Must {
+                stop: site(module, class, None)?,
+                error: Some(error),
             }
         }
         ScalarOp::MapErr { input, mapper } => Operation::MapErr {

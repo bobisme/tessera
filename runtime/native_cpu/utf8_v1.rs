@@ -314,6 +314,16 @@ pub(super) fn whitespace(ch: char) -> bool {
         | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}')
 }
 
+/// The address and length of a copy, as plain numbers for the words of a failure
+/// (`Detail::Text`). Nothing releases it: every failure ends the program.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_utf8_keep_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
+    let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };
+    let kept = unsafe { span(address, bytes) }.unwrap_or_default();
+    let kept = kept.to_vec().leak();
+    unsafe { write(out, [kept.as_ptr() as u64, kept.len() as u64]) }
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_utf8_copy_v1(args: *const u64, out: *mut u64, _: *mut u64) -> u32 {
     let [address, bytes] = unsafe { args.cast::<[u64; 2]>().read() };

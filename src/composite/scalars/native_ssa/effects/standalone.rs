@@ -7,6 +7,7 @@ use crate::composite::scalars::{
     IoFailure, Scalar, host_value, native_effects,
     resources::{at, modeled},
     streams::WORD_LIMITS,
+    sums,
 };
 use crate::modules::{
     CLOCK_REGRESSED, Capability, ChannelOp, EffectGrants, EffectProvider, IoError,
@@ -179,6 +180,18 @@ fn operation(source: &Plan, step: &Step) -> Result<Option<wire::Op>, ()> {
     }))
 }
 
+/// The form of an operation that stops the program instead of giving an `Err`.
+fn without_error(op: wire::Op) -> wire::Op {
+    match op {
+        wire::Op::Print => wire::Op::PrintOrFail,
+        wire::Op::TryReadText => wire::Op::ReadText,
+        wire::Op::TryReadBytes => wire::Op::ReadBytes,
+        wire::Op::TryWriteText => wire::Op::WriteText,
+        wire::Op::TryRename => wire::Op::Rename,
+        op => unreachable!("{op:?} has no such form"),
+    }
+}
+
 impl OrderedPlan<'_> {
     /// Locate the refusal of an effect-free build. Name an operation that no
     /// CPU backend can build if there is one, otherwise the first effect.
@@ -237,10 +250,15 @@ impl OrderedPlan<'_> {
             };
             refuse_as(step, why)
         };
-        let operations = source
-            .steps
-            .iter()
-            .map(|step| operation(source, step).map_err(|()| refuse(step)))
+        let stops = stopping(source);
+        let operations = (source.steps.iter().zip(&stops))
+            .map(|(step, stops)| {
+                let op = operation(source, step).map_err(|()| refuse(step));
+                op.map(|op| match stops {
+                    Some(_) => op.map(without_error),
+                    None => op,
+                })
+            })
             .collect::<Result<Vec<_>, _>>()?;
         let concurrent =
             |op: &Option<wire::Op>| op.is_some_and(|op| op.loops() || !op.task_checks().is_empty());
@@ -380,6 +398,16 @@ impl OrderedPlan<'_> {
                     };
                     append_template(&mut payload, |error| {
                         let failure = match step.op {
+                            // The words and the place of the `must` behind it.
+                            ScalarOp::Host(..) if let Some(must) = stops[index] => {
+                                let must = &source.steps[must];
+                                let error = Scalar::IoError(IoFailure {
+                                    error,
+                                    diagnostic: None,
+                                    report_at_entry: false,
+                                });
+                                at(must, must.op.name(), sums::stopped(&error))
+                            }
                             // An unmodeled operation aborts at this exact site.
                             ScalarOp::Host(op, _) if !op.returns_result() => {
                                 let failure =

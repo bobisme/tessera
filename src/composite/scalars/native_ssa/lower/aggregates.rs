@@ -261,7 +261,7 @@ impl<'a> Lowering<'a> {
     }
 
     /// The case of an Option or Result whose payload `getOr` returns.
-    fn present(&self, source: usize) -> Case {
+    pub(super) fn present(&self, source: usize) -> Case {
         Case::Sum(match self.plan.slots[source] {
             super::super::super::Kind::Result(..) => SumCase::Ok,
             _ => SumCase::Some,

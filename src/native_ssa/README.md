@@ -602,7 +602,7 @@ advertise `flat-bytes` for these
 operations, for Bytes arguments, and for Bytes results without effects.
 `decodeUtf8Lossy` returns an owned copy and needs `utf8-lossy`. Joining strings
 and reading or writing `std.json` need `text-tokens`. `find` needs `bytes-find`, and `sha256Hex`
-needs `sha256`. The F64 functions of `std.math` need `f64-functions`. `upper`, `normalize`, graphemes
+needs `sha256`. `must` needs `text-keep`. The F64 functions of `std.math` need `f64-functions`. `upper`, `normalize`, graphemes
 and the properties of letters need `unicode-text`. `std.regex` needs `regular-expressions` and gets the launcher
 `native-regex-v1`. `formatTimestamp` needs `timestamp-text`. A random key is stored as Bytes with one encoding for each key,
 but stays a type of its own. Keys, `derive` and draws of Int need `random-keys`. A collection can hold

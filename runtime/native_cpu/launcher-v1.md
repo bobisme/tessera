@@ -567,6 +567,12 @@ The `text-extend` feature adds `nc_utf8_extend_v1`, the same for text. An owner
 of text has the allocation of an owner of bytes, and `nc_utf8_release_v1` frees
 it.
 
+The `text-keep` feature adds `nc_utf8_keep_v1`, which copies a text, and
+`nc_effect_keep_error_v1`, which makes the text of an I/O error. Both return
+the address and length of the copy as numbers. They are the words of a failure
+whose site has `Detail::Text`. Nothing releases the copy, since a failure ends
+the program.
+
 The `rows-grow` feature adds `nc_rows_grow_v1`, which adds zeroed rows to a
 sequence that it takes. `nc_rows_set_text_v1` then reads the place of its lane,
 in words, from its last two arguments.

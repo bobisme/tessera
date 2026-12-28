@@ -333,7 +333,8 @@ pub(super) fn overclaims(plan: &Plan, index: usize) -> bool {
             (Sum::Some, Kind::Option(value), actual)
             | (Sum::Ok, Kind::Result(value, _), actual)
             | (Sum::Err, Kind::Result(_, value), actual) => proves(value, actual),
-            (Sum::Propagate, _, Kind::Result(value, _)) => proves(result, value),
+            (Sum::Propagate | Sum::Must, _, Kind::Result(value, _))
+            | (Sum::Must, _, Kind::Option(value)) => proves(result, value),
             (Sum::None | Sum::Discard, ..) => true,
             _ => false,
         },

@@ -186,6 +186,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
     ),
     ("characters of texts", &["nc_rows_runes_v1"]),
     ("texts", &["nc_utf8_copy_v1", "nc_utf8_release_v1"]),
+    ("texts of failures", &["nc_utf8_keep_v1"]),
     (
         "lengths and slices of texts",
         &["nc_utf8_len_v1", "nc_utf8_slice_v1"],
@@ -309,6 +310,7 @@ pub(crate) const GROUPS: &[(&str, &[&str])] = &[
             "nc_effect_show_v1",
         ],
     ),
+    ("errors of failures", &["nc_effect_keep_error_v1"]),
     ("counting words of files", &["nc_effect_counts_v1"]),
     (
         "tasks",

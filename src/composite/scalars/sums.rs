@@ -92,7 +92,7 @@ impl Sum {
         })
     }
 
-    pub(super) fn name(self) -> &'static str {
+    pub(super) const fn name(self) -> &'static str {
         match self {
             Self::None => "None",
             Self::Some => "Some",
@@ -152,17 +152,10 @@ impl Sum {
                 value.as_ref().clone()
             }
             (Self::Must, Scalar::Option(None)) => {
-                return Err(stop(FailureClass::Precondition, "there is no value"));
+                return Err(stop(FailureClass::Precondition, NO_VALUE));
             }
             (Self::Must, Scalar::Result(Err(error))) => {
-                let mut text = String::new();
-                super::value_ops::interpolate(&mut text, error);
-                let class = if matches!(error.as_ref(), Scalar::IoError(_)) {
-                    FailureClass::HostOperation
-                } else {
-                    FailureClass::Precondition
-                };
-                return Err(stop(class, &text));
+                return Err(stopped(error).into());
             }
             (Self::Propagate, Scalar::Result(Ok(value))) => value.as_ref().clone(),
             (Self::Propagate, Scalar::Result(Err(_))) => return Err(Exit::Return(src.clone())),
@@ -171,10 +164,26 @@ impl Sum {
     }
 }
 
-/// What `must` ends with. The step adds the places.
-fn stop(class: FailureClass, why: &str) -> Exit {
-    ExecutionFailure::new(class, "must", format!("must: {why}")).into()
+/// What `must` ends with for this error. The step adds the places.
+pub(super) fn stopped(error: &Scalar) -> ExecutionFailure {
+    let mut text = MUST.to_owned();
+    super::value_ops::interpolate(&mut text, error);
+    let class = if matches!(error, Scalar::IoError(_)) {
+        FailureClass::HostOperation
+    } else {
+        FailureClass::Precondition
+    };
+    ExecutionFailure::new(class, "must", text)
 }
+
+fn stop(class: FailureClass, why: &str) -> Exit {
+    ExecutionFailure::new(class, "must", format!("{MUST}{why}")).into()
+}
+
+/// What stands in front of the error.
+pub(super) const MUST: &str = "must: ";
+/// Instead of an error, for a `None`.
+pub(super) const NO_VALUE: &str = "there is no value";
 
 impl Kind {
     pub(super) fn result(ok: Self, err: Self) -> Self {

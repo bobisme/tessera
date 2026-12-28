@@ -76,6 +76,15 @@ impl Lowering<'_> {
                         vec![payload]
                     };
                     result(builder, *block, shape, status, ok, payload, metadata)
+                } else if matches!(shape, Shape::Tagged(_)) {
+                    // It has stopped the program if there was an error.
+                    let ok = Case::Sum(SumCase::Ok);
+                    Emit {
+                        builder,
+                        block: *block,
+                        metadata,
+                    }
+                    .tagged(shape, &ok, vec![])
                 } else {
                     Ok(word(payload))
                 }
@@ -114,6 +123,9 @@ impl Lowering<'_> {
                 // are already the lanes of the Result.
                 Ok(if modeled {
                     vec![status, value, payload]
+                } else if matches!(shape, Shape::Tagged(_)) {
+                    let zero = integer(builder, *block, 0, metadata)?;
+                    vec![zero, value, zero]
                 } else {
                     vec![value]
                 })

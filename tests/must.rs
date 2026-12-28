@@ -2,6 +2,12 @@
 use serde_json::{Value, json};
 use std::{fs, path::Path, process::Command};
 
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+#[path = "support/packaged.rs"]
+mod packaged;
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+#[path = "support/run_and_builds.rs"]
+mod run_and_builds;
 #[path = "support/rust_backend.rs"]
 #[allow(dead_code)]
 mod rust_backend;
@@ -162,21 +168,168 @@ fn what_is_refused() {
     assert!(ok && said == "⟨result: 2⟩", "{said}");
 }
 
-/// Until a built program can stop with a text that it makes while it runs.
+/// Which case fails is an argument, so that one program has them all.
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+const CASES: &str = r#"use std.text
+type Bad ← Far(Int) | Near | Named(String, Seq Int)
+type Tree ← Leaf(Result Int String) | Two(Tree, Tree)
+option(k: Int, at: Int) → Option Int ← if k = at then None() else Some(k)
+string(k: Int, at: Int) → Result Int String ← if k = at then Err(f"no {k}") else Ok(k)
+fixed(k: Int, at: Int) → Result Int String ← if k = at then Err("fixed") else Ok(k)
+empty(k: Int, at: Int) → Result Int String ← if k = at then Err("") else Ok(k)
+number(k: Int, at: Int) → Result Int Int ← if k = at then Err(k - 9) else Ok(k)
+float(k: Int, at: Int) → Result Int F64 ← if k = at then Err(k ÷ 8) else Ok(k)
+rune(k: Int, at: Int) → Result Bool Rune ← if k = at then Err('é') else Ok(true)
+own(k: Int, at: Int) → Result Int Bad ←
+  if k = at then Err(Far(k)) else if k = at + 1 then Err(Near()) else if k = at + 2 then Err(Named("x", [k, 9])) else Ok(k)
+record(k: Int, at: Int) → Result String ⟨at: Int ∥ why: String⟩ ← if k = at then Err(⟨at: k ∥ why: "a\"b"⟩) else Ok(f"{k}")
+list(k: Int, at: Int) → Result (Seq String) (Seq String) ← if k = at then Err([f"{k}", "z"]) else Ok(map(i ↦ f"a{i}", 0..<3))
+total(tree: Tree) → Int ← match tree
+  Leaf(found) → must(found)
+  Two(a, b) → total(a) + total(b)
+guarded(k: Int) → Int
+  spec
+    requires must(string(k, 15)) > 0
+  ← k
+main(k: Int, name: String) → (Seq Int, String, Seq String, Bool, Int) ←
+  kept ← f"{name}-{k}"
+  named ← if k = 16 then Err(kept) else Ok(kept)
+  numbers ← [must(option(k, 1)), must(string(k, 2)), k → fixed(_, 3) → must, must(empty(k, 4)), must(number(k, 5)), must(float(k, 6)), must(own(k, 7))]
+  loop ← map(i ↦ must(string(i, k - 20)), 0..<4)
+  folded ← fold((all, i) ↦ all + must(option(i, k - 30)), 0, 0..<4)
+  tree ← total(Two(Leaf(string(k, 10)), Two(Leaf(Ok(1)), Leaf(string(k, 11)))))
+  _ ← must(string(k, 12))
+  nested ← must(must(if k = 13 then Err("outer") else Ok(option(k, 14))))
+  ([..numbers, ..loop, folded, tree, nested, guarded(k), length(kept)], must(named), must(list(k, 17)), must(rune(k, 18)), length(must(record(k, 19))))
+"#;
+
+/// The text of an error is made while the program runs. The builds run with a
+/// check of the heap: nothing is released twice or read after its release.
 #[test]
-#[cfg(feature = "native-images")]
-fn a_native_build_refuses_it_by_name_and_place() {
-    let dir = tempfile::tempdir().unwrap();
-    let dir = dir.path();
-    let source = "main(n: Int) → Int ←\n  m ← n + 1\n  must(Some(m))\n";
-    fs::write(dir.join("p.tes"), source).unwrap();
-    for backend in ["cranelift", "llvm"] {
-        let args = ["build", "--backend", backend, "p.tes", "-o", "app"];
-        let (ok, said, error) = tessera(dir, &args);
-        let said = said + &error;
-        assert!(!ok && said.contains("p.tes:3:"), "{backend}: {said}");
-        assert!(said.contains("'must'"), "{backend}: {said}");
-        assert!(said.contains("tessera run"), "{backend}: {said}");
-        assert!(!dir.join("app").exists());
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+fn builds_stop_with_the_same_words() {
+    let packaged = packaged::Packaged::new();
+    let mut program = packaged.program("cases", CASES);
+    program.stock = false; // It refuses `total`, which calls itself.
+    let inputs: Vec<_> = (1..=33).map(|k| format!("[{k}, \"ñame\"]")).collect();
+    let inputs: Vec<_> = inputs.iter().map(|input| ("", &**input)).collect();
+    let runs = packaged.compare(&program, &inputs);
+    let failed = runs.iter().filter(|run| !run.status.success()).count();
+    // The others are 24 to 29, for which no case is made.
+    assert_eq!(failed, 33 - 6, "{runs:?}");
+}
+
+/// Errors of the host, tasks, and what runs after the failure.
+#[test]
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+fn builds_stop_the_same_with_effects() {
+    let packaged = packaged::Packaged::new();
+    let root = packaged.dir.path();
+    fs::write(root.join("there.txt"), "hello").unwrap();
+    let source = r#"use std.fs
+use std.io
+use std.task
+f(n: Int) → Result Int String ← if n > 1 then Ok(n) else Err(f"text {n}")
+word(out: Result Int task.Stopped) → String ← match out
+  Ok(_) → "ok"
+  Err(_) → "stopped"
+work(n: Int, i: Int) → Int ←
+  _ ← task.yield()
+  must(f(n - i))
+first(n: Int, bytes: Bytes) → Result Int String ← if n > 1 then Ok(length(bytes)) else Err(f"few {length(bytes)}")
+main(k: Int, n: Int) → Int ←
+  _ ← must(io.tryPrint(f"case {k}"))
+  match k
+    0 → length(must(fs.tryReadText(if n > 1 then "there.txt" else "absent.txt")))
+    1 → sum(task.mapConcurrent(3, work(n), 0..<2, []))
+    2 → task.bracket(n, x ↦ must(f(x)), (x, out) ↦ io.printOrFail(f"released {x} {word(out)}"))
+    _ → must(fs.withFile("there.txt", ReadOnly, file ↦ Ok(must(first(n, fs.readUpTo(3, file)?)))))
+"#;
+    let engines = run_and_builds::Engines::new(&packaged, "effects", source);
+    let grants = [
+        format!("--fs-root={}", root.display()),
+        "--read=there.txt".into(),
+        "--read=absent.txt".into(),
+        "--stdout".into(),
+    ];
+    let words = ["NotFound", "text 1", "text 1", "few 3"];
+    for (k, why) in words.iter().enumerate() {
+        for json in [false, true] {
+            let mut args: Vec<&str> = vec!["-"];
+            args.extend(grants.iter().map(|grant| &**grant));
+            args.extend(json.then_some("--json"));
+            let good = engines.compare(&args, format!("[{k}, 5]").as_bytes());
+            assert!(good.status.success(), "{k}: {good:?}");
+            let bad = engines.compare(&args, format!("[{k}, 1]").as_bytes());
+            let said = packaged::text(&bad.stderr);
+            assert!(
+                !bad.status.success() && said.contains(&format!("must: {why}")),
+                "{said}"
+            );
+        }
     }
+}
+
+/// Directly behind an operation of the host, a build compiles the two as one
+/// operation that stops. The last cases are those where it must not.
+#[test]
+#[cfg(all(feature = "native-images", target_os = "linux"))]
+fn builds_stop_the_same_behind_an_operation() {
+    let packaged = packaged::Packaged::new();
+    let root = packaged.dir.path();
+    let source = r#"use std.fs
+use std.io
+main(k: Int, p: String, xs: Seq Int) → Int ←
+  _ ← must(io.print(f"case {k}"))
+  match k
+    0 → length(must(fs.tryReadText(p)))
+    1 → length(must(fs.tryReadBytes(p, 5)))
+    2 →
+      _ ← must(fs.tryWriteText(p, "né"))
+      length(must(fs.tryReadText(p)))
+    3 →
+      _ ← must(fs.tryRename(p, "there.txt"))
+      1
+    4 →
+      read ← fs.tryReadText(p)
+      n ← length(must(read))
+      if isOk(read) then n else 0
+    5 →
+      read ← fs.tryReadText(p)
+      sum(map(x ↦ x + length(must(read)), xs))
+    _ →
+      read ← fs.tryReadText(p)
+      if length(xs) > 0 then length(must(read)) else 7
+"#;
+    let engines = run_and_builds::Engines::new(&packaged, "behind", source);
+    let files = ["there.txt", "bad.txt", "none/new.txt"];
+    let mut grants = vec![format!("--fs-root={}", root.display()), "--stdout".into()];
+    for file in files {
+        grants.extend([format!("--read={file}"), format!("--write={file}")]);
+    }
+    let mut failed = std::collections::BTreeSet::new();
+    for k in 0..=6 {
+        for file in ["there.txt", "bad.txt", "none/new.txt", "secret.txt"] {
+            for (xs, json) in [("[]", false), ("[1, 2]", false), ("[1, 2]", true)] {
+                let mut args: Vec<&str> = vec!["-"];
+                args.extend(grants.iter().map(|grant| &**grant));
+                args.extend(json.then_some("--json"));
+                let input = format!("[{k}, {file:?}, {xs}]");
+                let ran = engines.compare_on(&args, |command| {
+                    // An earlier case may have moved or changed it.
+                    fs::write(root.join("there.txt"), "hello").unwrap();
+                    fs::write(root.join("bad.txt"), b"a\xff").unwrap();
+                    fs::write(root.join("in"), &input).unwrap();
+                    let input = fs::File::open(root.join("in")).unwrap();
+                    command.stdin(input).output().unwrap()
+                });
+                if !ran.status.success() && !json {
+                    failed.insert(packaged::text(&ran.stderr).trim().to_owned());
+                }
+            }
+        }
+    }
+    let words = ["Denied", "InvalidUtf8(byteOffset: 1)", "NotFound"];
+    let words = words.map(|why| format!("must: {why}"));
+    assert!(failed.iter().eq(&words), "{failed:?}");
 }

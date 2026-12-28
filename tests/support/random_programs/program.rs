@@ -201,6 +201,8 @@ pub enum Op {
     Err,
     /// Option, other value.
     OrElse,
+    /// The value of an Option or a Result, or a stop.
+    Must,
     Tuple,
     Part(usize),
     Record,

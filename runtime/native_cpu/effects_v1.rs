@@ -112,6 +112,22 @@ pub unsafe extern "C" fn nc_effect_error_text_v1(a: *const u64, r: *mut u64, _: 
     unsafe { forward(ERROR_TEXT, a, r) }
 }
 
+/// The address and length of the text of an error, as plain numbers for the
+/// words of a failure (`Detail::Text`). Nothing releases it, as for
+/// `nc_utf8_keep_v1`. One call, so that each place that needs it is small.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn nc_effect_keep_error_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
+    let mut text = [0; 4];
+    unsafe { forward(ERROR_TEXT, a, text.as_mut_ptr()) };
+    let [status, _, mut address, mut bytes] = text;
+    if status != 0 {
+        let unknown = "invalid native I/O error";
+        (address, bytes) = (unknown.as_ptr() as u64, unknown.len() as u64);
+    }
+    unsafe { r.cast::<[u64; 2]>().write([address, bytes]) };
+    0
+}
+
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn nc_effect_show_v1(a: *const u64, r: *mut u64, _: *mut u64) -> u32 {
     unsafe { forward(SHOW, a, r) }

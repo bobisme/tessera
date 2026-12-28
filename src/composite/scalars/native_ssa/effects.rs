@@ -128,6 +128,8 @@ pub(super) enum Helper {
     Counts,
     Decode,
     ErrorText,
+    /// The address and length of that text, for the words of a failure.
+    KeepError,
     /// The text of a value that holds I/O failures.
     Show,
     /// Hand over the captured values of a task, or a message.
@@ -177,7 +179,7 @@ pub(crate) fn uses_paths(module: crate::native_ssa::Verified<'_>) -> bool {
 }
 
 impl Helper {
-    const ALL: [Self; 34] = [
+    const ALL: [Self; 35] = [
         Self::Text,
         Self::TwoTexts,
         Self::TextWord,
@@ -190,6 +192,7 @@ impl Helper {
         Self::Counts,
         Self::Decode,
         Self::ErrorText,
+        Self::KeepError,
         Self::Show,
         Self::Give,
         Self::Take,
@@ -254,6 +257,7 @@ impl Helper {
                 &[WORD],
                 Some((Type::TEXT, crate::native_ssa::text::OWNED_TEXT)),
             ),
+            Self::KeepError => (crate::native_ssa::text::KEEP_ERROR, &[WORD], None),
             Self::Show => (
                 "nc_effect_show_v1",
                 &[Type::ROWS, Type::TEXT],
@@ -392,9 +396,81 @@ pub(super) struct EffectPlan<'a> {
     /// Report each source step first, for a provider that meters them. The
     /// packaged provider does not, so its loops make no such call.
     pub(super) metered: bool,
+    /// For each step what [`stopping`] says. Empty if metered.
+    stops: Vec<Option<usize>>,
+}
+
+/// Whether the runtime has this operation in a form that stops the program instead of
+/// giving an `Err`. `standalone::without_error` names it.
+fn has_stopping_form(op: HostOp) -> bool {
+    matches!(
+        op,
+        HostOp::Print
+            | HostOp::TryPrint
+            | HostOp::TryReadText
+            | HostOp::TryReadBytes
+            | HostOp::TryWriteText
+            | HostOp::TryRename
+    )
+}
+
+/// For each step the `must` that takes its result, if the step can stop the program
+/// itself instead: with the words and the place of that `must`, for a fraction of
+/// the code. It is the next step of the same region and the only reader, so nothing
+/// happens between the two, and no program can tell.
+pub(super) fn stopping(source: &Plan) -> Vec<Option<usize>> {
+    let mut readers = vec![0; source.slots.len()];
+    let mut starts = vec![false; source.steps.len() + 1];
+    for step in &source.steps {
+        for block in step.op.nested() {
+            starts[block.steps.start] = true;
+            readers[block.result] += 1;
+        }
+        super::super::flow::operands(step).for_each(|slot| readers[slot] += 1);
+    }
+    for &(_, slot) in &source.outputs {
+        readers[slot] += 1;
+    }
+    let steps = source.steps.iter().enumerate();
+    steps
+        .map(|(index, step)| {
+            let (slot, must) = (index + 1, index + 1);
+            let ScalarOp::Host(op, _) = step.op else {
+                return None;
+            };
+            let next = source.steps.get(must)?;
+            let holds = has_stopping_form(op)
+                && matches!(next.op, ScalarOp::Sum(super::super::Sum::Must))
+                && next.src == slot
+                && readers[slot] == 1
+                && !starts[must];
+            holds.then_some(must)
+        })
+        .collect()
 }
 
 impl<'a> EffectPlan<'a> {
+    pub(super) fn new(source: &'a Plan, metered: bool) -> Self {
+        let stops = if metered { vec![] } else { stopping(source) };
+        Self {
+            source,
+            metered,
+            stops,
+        }
+    }
+
+    /// Whether this step stops the program at its own error.
+    fn stops(&self, index: usize) -> bool {
+        self.stops.get(index).is_some_and(Option::is_some)
+    }
+
+    /// Whether this step is a `must` whose value is there for certain.
+    pub(super) fn is_given(&self, index: usize) -> bool {
+        index
+            .checked_sub(1)
+            .is_some_and(|before| self.stops(before))
+    }
+
     pub(super) fn hidden_input() -> aggregate::Shape {
         aggregate::Shape::Leaf(Type::I64)
     }
@@ -427,6 +503,7 @@ impl<'a> EffectPlan<'a> {
         let input = &self.source.slots[step.src];
         // Only the packaged provider knows the text form of a path.
         let text = *input == Kind::String || *input == Kind::Path && !self.metered;
+        let returns = |op: HostOp| op.returns_result() && !self.stops(index);
         let site = |module: &mut Module| {
             let origin = module.add_origin(origin.clone());
             module
@@ -454,7 +531,7 @@ impl<'a> EffectPlan<'a> {
             ScalarOp::Host(
                 op @ (HostOp::Print | HostOp::TryPrint | HostOp::PrintOrFail | HostOp::PrintError),
                 _,
-            ) => host(Helper::Text, None, op.returns_result(), module, contracts)?,
+            ) => host(Helper::Text, None, returns(op), module, contracts)?,
             ScalarOp::Host(
                 op @ (HostOp::WriteText | HostOp::TryWriteText),
                 [Some(second), None],
@@ -465,20 +542,14 @@ impl<'a> EffectPlan<'a> {
                     Helper::WriteText
                 },
                 Some(second),
-                op.returns_result(),
+                returns(op),
                 module,
                 contracts,
             )?,
             ScalarOp::Host(op @ (HostOp::Rename | HostOp::TryRename), [Some(second), None])
                 if text && !self.metered =>
             {
-                host(
-                    Helper::Rename,
-                    Some(second),
-                    op.returns_result(),
-                    module,
-                    contracts,
-                )?
+                host(Helper::Rename, Some(second), returns(op), module, contracts)?
             }
             ScalarOp::Host(HostOp::ReplaceFileAtomic, [Some(second), None]) if text => {
                 host(Helper::TextBytes, Some(second), true, module, contracts)?
@@ -492,7 +563,7 @@ impl<'a> EffectPlan<'a> {
                 owner: Type::BYTES,
                 scoped: false,
                 implied: None,
-                modeled: op.returns_result(),
+                modeled: returns(op),
                 failure: site(module)?,
             },
             // Only the packaged provider returns text that it read.
@@ -505,7 +576,7 @@ impl<'a> EffectPlan<'a> {
                     owner: Type::TEXT,
                     scoped: false,
                     implied: limit.is_none().then_some(DEFAULT_READ_LIMIT),
-                    modeled: op.returns_result(),
+                    modeled: returns(op),
                     failure: site(module)?,
                 }
             }
@@ -695,6 +766,14 @@ pub(super) fn error_text(
     ))
 }
 
+/// Gives the text of an I/O failure for the words of a failure.
+pub(super) fn keep_error(
+    module: &mut Module,
+    contracts: &mut Contracts,
+) -> Result<FunctionId, ExecutionFailure> {
+    Helper::KeepError.declare(module, contracts)
+}
+
 /// The same for a value that holds I/O failures.
 pub(super) fn show(
     origin: &Origin,
@@ -760,7 +839,7 @@ impl OrderedPlan<'_> {
         consume: impl FnOnce(StorageVerified<'_>, FunctionId) -> T,
     ) -> Result<T, ExecutionFailure> {
         let source = self.scalar_plan();
-        let plan = EffectPlan { source, metered };
+        let plan = EffectPlan::new(source, metered);
         let (module, entry, contracts) = source.lower_native(
             Some(self.linked()),
             super::Profile::Values(Some(&plan)),

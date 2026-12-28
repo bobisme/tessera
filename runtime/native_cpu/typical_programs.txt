@@ -282,3 +282,5 @@
 1 sequences and tables, copies of rows, rows in rows, joining sequences, texts, numbers and texts, bytes, effects, HTTP serving, signals, outcomes of tasks, serve loops
 1 sequences and tables, copies of rows, rows in rows, joining sequences, texts, numbers and texts, values as text, bytes, effects, signals, outcomes of tasks, serve loops
 0 snapshots, sorted JSON, bench form, arc sine, arc tangent, tangent, logarithm to 2, logarithm to 10
+1 flat form, sequences and tables, copies of rows, rows in rows, texts, texts of failures, bytes, effects
+1 flat form, sequences and tables, rows in rows, texts, bytes, effects, errors of failures

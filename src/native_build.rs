@@ -85,6 +85,7 @@ pub const CELLS_FEATURE: &str = crate::native_ssa::launcher::flat::CELLS_FEATURE
 pub const SCHEMA_FEATURE: &str = crate::native_ssa::launcher::flat::SCHEMA_FEATURE;
 pub const COMPOSITE_KEY_FEATURE: &str = crate::native_ssa::launcher::flat::COMPOSITE_KEY_FEATURE;
 pub const TEXT_EXTEND_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_EXTEND_FEATURE;
+pub const TEXT_KEEP_FEATURE: &str = crate::native_ssa::launcher::flat::TEXT_KEEP_FEATURE;
 pub const ROWS_GROW_FEATURE: &str = crate::native_ssa::launcher::flat::ROWS_GROW_FEATURE;
 pub const BYTE_ROWS_FEATURE: &str = crate::native_ssa::launcher::flat::BYTE_ROWS_FEATURE;
 pub const TIMESTAMP_FEATURE: &str = crate::native_ssa::launcher::flat::TIMESTAMP_FEATURE;
@@ -175,6 +176,7 @@ pub const RUNTIME_FEATURES: &[&str] = &[
     SORTED_FEATURE,
     SCHEMA_FEATURE,
     TEXT_EXTEND_FEATURE,
+    TEXT_KEEP_FEATURE,
     ROWS_GROW_FEATURE,
     BOXED_FEATURE,
     MEMBER_FEATURE,
@@ -586,6 +588,11 @@ fn build_entry(
                     || crate::native_ssa::rows::uses_composite_keys(module),
                 COMPOSITE_KEY_FEATURE,
                 "tables with other keys than Int, Rune or String",
+            ),
+            (
+                crate::native_ssa::text::uses_keep(module),
+                TEXT_KEEP_FEATURE,
+                "must, which stops with the text of an error",
             ),
             (
                 crate::native_ssa::text::uses_extend(module),

@@ -1,5 +1,6 @@
 //! Admit only flat i64 spans and lexical callbacks. A span holds Int items,
 //! interleaved (Int, Int) items or a private Seq Bool mask of 0/1 words.
+use super::super::sums::{MUST, Sum};
 use super::{extents::SHAPE, layouts::Layouts, readers::Readers, *};
 use crate::FailureClass;
 use crate::composite::scalars::{
@@ -835,6 +836,9 @@ impl Dynamic {
                 message => message.ends_with(AT_INDEX).then_some(Self::Item),
             };
         }
+        if site.operation == Sum::Must.name() {
+            return Some(Self::Text);
+        }
         // A failure inside a contract clause has the class of the clause.
         let is = |class| [class, FailureClass::PredicateEvaluation].contains(&site.class);
         if is(FailureClass::Precondition)
@@ -892,6 +896,12 @@ pub(in crate::composite) fn failure(
         (Some(Dynamic::Elements), &[_]) => module.failure_sites.get(site.0)?.message.clone()?,
         // The text is in the memory of the program that failed, which is another
         // process if `tessera bench` asks. Only its launcher reads it.
+        (Some(Dynamic::Text), &[_, bytes])
+            if module.failure_sites.get(site.0)?.operation == Sum::Must.name() =>
+        {
+            let why = if bytes == 0 { "" } else { "an error" };
+            format!("{MUST}{why}")
+        }
         (Some(Dynamic::Text), &[_, 0]) => String::new(),
         (Some(Dynamic::Text), &[_, _]) => {
             let name = &module.failure_sites.get(site.0)?.operation;

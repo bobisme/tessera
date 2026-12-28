@@ -222,6 +222,13 @@ main(s: String) → Result Bytes bytes.Error ←
     ];
     bytes::older_package(root, backend, tools, "text-extend", &programs);
 
+    let shown = "main(r: Result Int String) → Int ← must(r)\n";
+    // Only the text of an error needs the helper.
+    let unused = "main(o: Option Int) → Int ← must(o)\n";
+    let missing = "does not advertise must, which stops with the text of an error";
+    let programs = [("shown", shown, "", missing), ("absent", unused, "", "")];
+    bytes::older_package(root, backend, tools, "text-keep", &programs);
+
     let grown = "use std.seq\nmain(s: Seq String) → Seq String ← seq.append(s, [\"!\"])\n";
     let unused = "main(s: Seq String) → Int ← length(s)\n";
     let programs = [

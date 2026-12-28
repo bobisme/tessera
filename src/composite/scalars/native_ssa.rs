@@ -614,10 +614,8 @@ impl Plan {
                     failure.call = step.call.clone().map(Box::new);
                     remap(linked, failure)
                 };
-                if matches!(step.op, ScalarOp::Sum(super::Sum::Must)) {
-                    return Err(refuse(
-                        "a built program can not stop with an error that it computes yet (bn-1387b); write a match, or run it with `tessera run`",
-                    ));
+                if matches!(step.op, ScalarOp::Sum(super::Sum::Must)) && !with_values {
+                    return Err(refuse("an error can be any value"));
                 }
                 if self.array_reads.contains(&index)
                     && !(with_values && matrices::lists_rows(self, step, index, &layouts))
@@ -672,6 +670,9 @@ impl Plan {
                 let general = |module: &mut Module, contracts: &mut Contracts| {
                     if !with_values {
                         return Ok(None);
+                    }
+                    if host.is_some_and(|host| host.is_given(index)) {
+                        return Ok(Some(values::Operation::Given));
                     }
                     values::operation(
                         self, step, index, &origin, &shape_of, &layouts, &lengths, concat, module,

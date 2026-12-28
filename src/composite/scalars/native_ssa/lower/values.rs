@@ -9,7 +9,7 @@ use crate::composite::scalars::native_ssa::{
     effects::VALUES,
     rows::Field,
     sequence::{Cell, Map},
-    values::{Advance, Items, Operation, Part, Repeat, Same, Show},
+    values::{Advance, ErrorText, Items, Operation, Part, Repeat, Same, Show},
 };
 use crate::composite::scalars::patterns::SumCase;
 use crate::composite::scalars::runtime::{DIVISION_BY_ZERO, OVERFLOW};
@@ -229,6 +229,13 @@ impl<'a> Lowering<'a> {
             &Operation::RealFromDecimal { callee, invalid } => {
                 let call = Op::Call(callee, vec![self.value(source)]);
                 optional(builder, block, call, invalid, metadata)
+            }
+            Operation::Given => {
+                let (.., value) = self.shape(source).alternative(&self.present(source));
+                Ok(self.values(source)[value].to_vec())
+            }
+            Operation::Must { stop, error } => {
+                self.must(builder, block, source, *stop, error.as_ref(), metadata)
             }
             Operation::Interpolate {
                 parts,
@@ -763,6 +770,78 @@ impl<'a> Lowering<'a> {
         }
         let call = Op::Call(concat, vec![self.collection_owners[pieces].1]);
         self.build(builder, block, call, Type::TEXT, refused, metadata)
+    }
+
+    /// The value of an `Ok` or `Some`, or the end of the program with the error.
+    fn must(
+        &mut self,
+        builder: &mut Builder<'_>,
+        block: &mut BlockId,
+        source: usize,
+        stop: SiteId,
+        error: Option<&ErrorText>,
+        metadata: &Metadata,
+    ) -> Result<Vec<ValueId>, Error> {
+        let shape = self.shape(source);
+        let values = self.values(source).to_vec();
+        let (tag, _, value) = shape.alternative(&self.present(source));
+        let holds = Emit {
+            builder,
+            block: *block,
+            metadata,
+        }
+        .tag_test(values[0], tag)?;
+        let next = builder.block(&[], metadata.clone())?;
+        let redirected = builder.redirected();
+        let absent = match redirected {
+            Some(target) => target,
+            None => builder.block(&[], metadata.clone())?,
+        };
+        let branch = Terminator::Branch(holds, Edge::new(next, []), Edge::new(absent, []));
+        builder.terminate(*block, branch, metadata.clone())?;
+        *block = next;
+        let value = values[value].to_vec();
+        if redirected.is_some() {
+            return Ok(value);
+        }
+        let Some(error) = error else {
+            let end = Terminator::Fail {
+                site: stop,
+                lane: None,
+            };
+            builder.terminate(absent, end, metadata.clone())?;
+            return Ok(value);
+        };
+        let (.., range) = shape.alternative(&Case::Sum(SumCase::Err));
+        let error_value = values[range].to_vec();
+        let mut end = absent;
+        let keep = match error {
+            &ErrorText::Text(keep) => Op::Call(keep, error_value),
+            &ErrorText::Io(keep) => {
+                let zero = int(builder, end, 0, metadata)?;
+                Op::Call(keep, vec![self.context(), zero, error_value[0]])
+            }
+            ErrorText::Made {
+                parts,
+                concat,
+                keep,
+                refused,
+            } => {
+                let owners = self.collection_owners.clone();
+                let whole = self.slots[source].replace(error_value);
+                let text = self.interpolate(builder, &mut end, parts, *concat, *refused, metadata);
+                self.slots[source] = whole;
+                self.collection_owners = owners;
+                Op::Call(*keep, text?)
+            }
+        };
+        let kept = builder.emit(end, keep, metadata.clone())?;
+        let term = Terminator::FailLanes {
+            site: stop,
+            lanes: vec![kept[0], kept[1]],
+        };
+        builder.terminate(end, term, metadata.clone())?;
+        Ok(value)
     }
 
     /// An owner of the text that the runtime writes for a value.

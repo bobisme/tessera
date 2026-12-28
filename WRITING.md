@@ -180,7 +180,7 @@ use std.text as text
 
 ## Option and Result
 
-`f(x)?` takes the value out of `Ok`, or returns the `Err` from the function. Both need the same error
+`f(x)?` takes the value out of `Ok`, or returns the `Err`. Both need the same error
 type; `String` is simplest. For an `Option`, use `okOr`, `getOr` or `match`, not `?`.
 
 ```tessera
@@ -201,7 +201,8 @@ getOr(seq.get(9, [1, 2]), 0) ⇒ 0
 ```
 
 An `I64` or a build's `Int` over 64 bits, division by zero, `xs[i]` or `slice` out of range
-and a missing `mapGet` key stop the program without an `Err`. Test first or use `seq.get`, `mapLookup`.
+and a missing `mapGet` key stop the program, as does `must(x)` for an `Err` or `None`.
+Test first or use `seq.get`, `mapLookup`.
 
 ## Loops
 

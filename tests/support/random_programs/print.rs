@@ -232,6 +232,7 @@ pub fn expr(value: &Expr) -> String {
         Op::Ok => call("Ok"),
         Op::Err => call("Err"),
         Op::OrElse => call("getOr"),
+        Op::Must => call("must"),
         Op::Tuple => format!("({})", all()),
         Op::Part(at) => format!("{}.{at}", part(0)),
         Op::Record => {

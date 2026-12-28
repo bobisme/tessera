@@ -1151,6 +1151,11 @@ fn helpers_and_transports_agree_on_results() {
             Helper::Counts => counts,
             Helper::Decode => shims::nc_effect_decode_v1,
             Helper::ErrorText => shims::nc_effect_error_text_v1,
+            // Its two words are the text.
+            Helper::KeepError => {
+                assert_eq!(helper.spec().1.results.len(), 2);
+                continue;
+            }
             Helper::Show => shims::nc_effect_show_v1,
             Helper::Give => shims::nc_task_give_v1,
             Helper::Take => shims::nc_task_take_v1,

@@ -22,7 +22,7 @@ pub(crate) const INLINED: &[&str] = &["-Cllvm-args=-inline-threshold=2000"];
 pub(crate) const ROOTS: &[&str] = &[
     "-Wl,--gc-sections,-u,main,-u,tessera_no_backtrace_v1",
     "-Wl,-u,tessera_launcher_form_scalar_v1,-u,tessera_launcher_form_arrays_v1,-u,tessera_launcher_form_flat_v1",
-    "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1,-u,nc_utf8_extend_v1",
+    "-Wl,-u,nc_utf8_len_v1,-u,nc_utf8_slice_v1,-u,nc_utf8_split_count_v1,-u,nc_utf8_copy_v1,-u,nc_utf8_release_v1,-u,nc_utf8_extend_v1,-u,nc_utf8_keep_v1",
     "-Wl,-u,nc_unicode_lower_v1,-u,nc_unicode_upper_v1,-u,nc_unicode_is_letter_v1,-u,nc_unicode_is_upper_v1,-u,nc_unicode_is_lower_v1,-u,nc_unicode_is_space_v1,-u,nc_unicode_normalize_v1",
     "-Wl,-u,nc_unicode_grapheme_offsets_v1,-u,nc_unicode_graphemes_v1",
     "-Wl,-u,nc_snapshot_i64_v1,-u,nc_snapshot_bool_v1,-u,nc_snapshot_f32_v1,-u,nc_snapshot_f64_v1",
@@ -64,7 +64,7 @@ pub(crate) const ROOTS: &[&str] = &[
 pub(crate) const PLAIN_ROOTS: &[&str] = &["-Wl,-u,tessera_launcher_form_bench_v1"];
 pub(crate) const PROVIDER_ROOTS: &[&str] = &[
     "-Wl,-u,nc_effect_text_v1,-u,nc_effect_control_v1,-u,nc_effect_text_word_v1,-u,nc_effect_text_bytes_v1",
-    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1,-u,nc_effect_show_v1",
+    "-Wl,-u,nc_effect_bytes_v1,-u,nc_effect_args_v1,-u,nc_effect_chunks_v1,-u,nc_effect_counts_v1,-u,nc_effect_own_text_v1,-u,nc_effect_decode_v1,-u,nc_effect_error_text_v1,-u,nc_effect_keep_error_v1,-u,nc_effect_show_v1",
     "-Wl,-u,tessera_launcher_form_flat_stop_v1",
     "-Wl,-u,nc_task_give_v1,-u,nc_task_take_v1,-u,nc_task_rights_v1,-u,nc_task_outcome_v1",
     "-Wl,-u,nc_task_serve_v1,-u,nc_task_request_stop_v1",

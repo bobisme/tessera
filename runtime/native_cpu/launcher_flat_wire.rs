@@ -52,6 +52,8 @@ pub const RANDOM_OPERATIONS_FEATURE: &str = "random-operations";
 pub const MOVES_FEATURE: &str = "flat-moves";
 /// The helper that appends to an owner of text in place.
 pub const TEXT_EXTEND_FEATURE: &str = "text-extend";
+/// The helper that keeps the text of an error for the report of a failure.
+pub const TEXT_KEEP_FEATURE: &str = "text-keep";
 /// The helper that adds rows to an owner in place, and a helper that sets a
 /// text by the place of its lane.
 pub const ROWS_GROW_FEATURE: &str = "rows-grow";
