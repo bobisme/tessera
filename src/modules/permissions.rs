@@ -9,7 +9,7 @@
 //! The package that uses another one decides, in its `tessera.permissions.toml`.
 use super::{
     ChannelOp, CryptoOp, HostOp, NetworkOp, Package, ProcessOp, Project, Reference, Target,
-    link::host_op, resolve::location, stdlib,
+    Workspace, link::host_op, resolve::location, stdlib,
 };
 use serde::Deserialize;
 use std::{
@@ -202,6 +202,52 @@ impl<'a> Search<'a> {
     }
 }
 
+/// The effects that the code of a package names or passes on, with the packages
+/// that it uses. It may be more than somebody reaches, but never less. Nothing
+/// if the package can not be read, which whoever uses it hears then.
+pub(super) fn needs(
+    packages: &BTreeMap<PathBuf, Package>,
+    package: &Path,
+) -> Option<BTreeSet<String>> {
+    let workspace = Workspace {
+        lock_changes: vec![],
+        entry: packages[package].library.clone()?,
+        root: package.to_owned(),
+        packages: packages.clone(),
+        observation_git: BTreeMap::new(),
+    };
+    let project = Project::from_overlays(workspace, BTreeMap::new()).ok()?;
+    let mut search = Search {
+        project: &project,
+        library: BTreeMap::new(),
+    };
+    let std = stdlib::root();
+    let mut found = BTreeSet::new();
+    let own = project.files.values().filter(|f| f.package_root != std);
+    for file in own {
+        let named = file.references.values().flatten().map(|r| &r.target);
+        let passed_on = file.bindings.values().filter(|binding| binding.public);
+        for target in named.chain(passed_on.map(|binding| &binding.target)) {
+            if search.package(&target.module) != std {
+                continue;
+            }
+            if target.definition.is_some() {
+                found.extend(search.library(target));
+                continue;
+            }
+            // A whole module.
+            let module = project.files.get(&target.module);
+            for name in module.into_iter().flat_map(|m| m.references.keys()) {
+                found.extend(search.library(&Target {
+                    module: target.module.clone(),
+                    definition: Some(name.clone()),
+                }));
+            }
+        }
+    }
+    Some(found.into_iter().map(str::to_owned).collect())
+}
+
 /// One package that needs more than the one that uses it allows.
 struct Refusal {
     first: Step,
@@ -220,17 +266,12 @@ impl Project {
         self.refused_permissions(reached, case, &mut BTreeMap::new())
     }
 
-    /// What the file allows and no package needs, as far as its own functions
-    /// reach, for a note.
-    pub fn unused_permissions(&self) -> Vec<String> {
+    /// Check every function of the package that is being checked. Gives notes
+    /// on what its file allows and no package needs, as far as they reach.
+    pub fn check_own_permissions(&self) -> Result<Vec<String>, String> {
         let root = &self.workspace.root;
         let mut used = BTreeMap::new();
-        if self
-            .refused_permissions(&self.own_functions(), None, &mut used)
-            .is_err()
-        {
-            return vec![];
-        }
+        self.refused_permissions(&self.own_functions(), None, &mut used)?;
         let package = &self.workspace.packages[root];
         let mut notes = vec![];
         for (alias, allowed) in &package.permissions {
@@ -252,12 +293,7 @@ impl Project {
                 }
             }
         }
-        notes
-    }
-
-    /// Every function of the package that is being checked.
-    pub fn check_own_permissions(&self) -> Result<(), String> {
-        self.check_permissions(&self.own_functions(), None)
+        Ok(notes)
     }
 
     fn own_functions(&self) -> Vec<Target> {
@@ -366,11 +402,20 @@ impl Project {
             .version
             .as_deref()
             .map_or_else(String::new, |v| format!(" {v}"));
-        let wants: Vec<_> = refusal.missing.keys().map(|effect| says(effect)).collect();
-        let wants = match wants.split_last() {
-            Some((last, [])) => (*last).to_owned(),
-            Some((last, others)) => format!("{} and {last}", others.join(", ")),
-            None => String::new(),
+        let missing: Vec<_> = refusal.missing.keys().copied().collect();
+        let wants = say(&missing, "and");
+        let mut new = missing.clone();
+        new.retain(|effect| {
+            used.needed_before
+                .as_ref()
+                .is_some_and(|b| !b.contains(*effect))
+        });
+        let before = if new.is_empty() {
+            String::new()
+        } else if new.len() == missing.len() {
+            " The version before it did not.".into()
+        } else {
+            format!(" The version before it did not {}.", say(&new, "or"))
         };
         let also = if refusal.some_allowed {
             "also wants"
@@ -379,7 +424,7 @@ impl Project {
         };
         let first = &refusal.first;
         let mut text = format!(
-            "{}: {}{version} {also} to {wants}.",
+            "{}: {}{version} {also} to {wants}.{before}",
             location(&first.from.module, &first.site),
             used.name
         );
@@ -423,6 +468,16 @@ impl Project {
         } else {
             format!("{}.{name}", self.workspace.packages[root].name)
         }
+    }
+}
+
+/// `print, use the clock and use the network`.
+fn say(effects: &[&str], last_word: &str) -> String {
+    let said: Vec<_> = effects.iter().map(|effect| says(effect)).collect();
+    match said.split_last() {
+        Some((last, [])) => (*last).to_owned(),
+        Some((last, others)) => format!("{} {last_word} {last}", others.join(", ")),
+        None => String::new(),
     }
 }
 

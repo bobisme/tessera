@@ -604,3 +604,154 @@ fn transitive_commits_and_cycles() {
     );
     assert_eq!(lock(), old);
 }
+
+/// `app` uses `mid` over git, and `mid` uses `low` from its own folder.
+struct Versions {
+    _tmp: tempfile::TempDir,
+    app: std::path::PathBuf,
+    mid: std::path::PathBuf,
+}
+
+impl Versions {
+    fn new(low: &str) -> Self {
+        let tmp = tempfile::tempdir().unwrap();
+        let (app, mid) = (tmp.path().join("app"), tmp.path().join("mid"));
+        package(&mid.join("low"), "low", "", low);
+        let twice = "use low as low\npub twice(n: Int) → Int ← low.same(n) + n\n";
+        package(&mid, "mid", "low={path='low'}", twice);
+        git(&mid, &["init", "-b", "main"]);
+        commit(&mid);
+        let deps = format!("mid={{git='file://{}'}}", mid.display());
+        let main = "use mid as mid\nmain(n: Int) → Int ← mid.twice(n)\n";
+        package(&app, "app", &deps, main);
+        fs::write(app.join("in"), "[2]").unwrap();
+        cli(&app, &["fetch"]).unwrap();
+        Self {
+            _tmp: tmp,
+            app,
+            mid,
+        }
+    }
+
+    fn update(&self, low: &str) {
+        fs::write(self.mid.join("low/src/lib.tes"), low).unwrap();
+        commit(&self.mid);
+        cli(&self.app, &["update", "mid"]).unwrap();
+    }
+
+    fn run(&self) -> Result<String, String> {
+        cli(&self.app, &["run", ".", "in"])
+    }
+
+    fn lock(&self) -> serde_json::Value {
+        serde_json::from_slice(&fs::read(self.app.join("tessera.lock")).unwrap()).unwrap()
+    }
+
+    /// What the lock says of a package.
+    fn record(&self, name: &str) -> serde_json::Value {
+        let lock = self.lock();
+        let mut records = lock["packages"].as_object().unwrap().values();
+        records.find(|r| r["name"] == name).unwrap().clone()
+    }
+}
+
+const QUIET: &str = "pub same(n: Int) → Int ← n\n";
+const PRINTS: &str = "use std.io as io\npub same(n: Int) → Int ←\n  io.printOrFail(\"low\")\n  n\n";
+
+/// (bn-x8x8z)
+#[test]
+fn a_refusal_says_what_the_version_before_did_not_do() {
+    let versions = Versions::new(QUIET);
+    assert_eq!(versions.record("low")["needs"], serde_json::json!([]));
+    assert!(versions.record("app").get("needs").is_none());
+    versions.run().unwrap();
+    versions.update(PRINTS);
+    // Both the package that the app names and the one behind it are new here.
+    let refused = versions.run().unwrap_err();
+    for name in ["mid", "low"] {
+        let said = format!("{name} 1.0.0 wants to print. The version before it did not.\n");
+        assert!(refused.contains(&said), "{refused}");
+        assert_eq!(
+            versions.record(name)["needs"],
+            serde_json::json!(["stdout"])
+        );
+    }
+    // An update that finds nothing new forgets nothing.
+    cli(&versions.app, &["update", "mid"]).unwrap();
+    assert_eq!(versions.run().unwrap_err(), refused);
+    // The version before that printed too, so only the file is new.
+    versions.update(
+        "use std.io as io\nuse std.fs as fs\npub same(n: Int) → Int ←\n  io.printOrFail(\"low\")\n  length(fs.readText(\"a\")) + n\n",
+    );
+    let refused = versions.run().unwrap_err();
+    let said = "mid 1.0.0 wants to read files and print. The version before it did not read files.";
+    assert!(refused.contains(said), "{refused}");
+}
+
+/// A folder can change without a fetch, so the lock would be wrong about it.
+#[test]
+fn the_lock_keeps_no_needs_of_a_folder() {
+    let versions = Versions::new(QUIET);
+    let app = &versions.app;
+    package(&app.join("near"), "near", "", PRINTS);
+    let manifest = fs::read_to_string(app.join("tessera.toml")).unwrap();
+    fs::write(app.join("tessera.toml"), manifest + "near={path='near'}\n").unwrap();
+    cli(app, &["fetch"]).unwrap();
+    assert!(versions.record("near").get("needs").is_none());
+    assert!(versions.record("mid").get("needs").is_some());
+}
+
+/// The version before is only said not to do what nobody could make it do.
+#[test]
+fn what_a_package_passes_on_counts_for_the_version_before() {
+    for passes_on in [
+        "pub use std.io (printOrFail)\npub same(n: Int) → Int ← n\n",
+        "pub use std.io as out\npub same(n: Int) → Int ← n\n",
+        "use std.io as io\npub same(n: Int) → Int ← n\nhidden(n: Int) → Int ←\n  io.printOrFail(\"x\")\n  n\n",
+    ] {
+        let versions = Versions::new(passes_on);
+        versions.run().unwrap();
+        versions.update(PRINTS);
+        let refused = versions.run().unwrap_err();
+        assert!(refused.contains("low 1.0.0 wants to print.\n"), "{refused}");
+        assert!(!refused.contains("version before"), "{refused}");
+    }
+}
+
+#[test]
+fn a_lock_without_the_needs_of_packages_is_as_good() {
+    let versions = Versions::new(QUIET);
+    let file = versions.app.join("tessera.lock");
+    let whole = fs::read(&file).unwrap();
+    let mut lock = versions.lock();
+    for record in lock["packages"].as_object_mut().unwrap().values_mut() {
+        record.as_object_mut().unwrap().remove("needs");
+    }
+    let old = serde_json::to_vec_pretty(&lock).unwrap();
+    assert_ne!(old, whole);
+    fs::write(&file, &old).unwrap();
+    versions.run().unwrap();
+    cli(&versions.app, &["fetch", "--locked", "--offline"]).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), old);
+    // An update can not know what the version before did.
+    versions.update(PRINTS);
+    let refused = versions.run().unwrap_err();
+    assert!(refused.contains("low 1.0.0 wants to print.\n"), "{refused}");
+    // A fetch adds them, without a change of any version.
+    fs::write(&file, &old).unwrap();
+    assert!(!cli(&versions.app, &["fetch"]).unwrap().contains("updated"));
+    assert_eq!(fs::read(&file).unwrap(), whole);
+}
+
+/// A lock never allows anything: it only says what was before.
+#[test]
+fn needs_in_the_lock_allow_nothing_and_a_broken_package_has_none() {
+    let versions = Versions::new(PRINTS);
+    let text = fs::read_to_string(versions.app.join("tessera.lock")).unwrap();
+    assert!(text.contains("\"stdout\""), "{text}");
+    let refused = versions.run().unwrap_err();
+    assert!(refused.contains("mid 1.0.0 wants to print.\n"), "{refused}");
+    versions.update("use missing\npub same(n: Int) → Int ← n\n");
+    assert!(versions.record("low").get("needs").is_none());
+    assert!(versions.run().is_err());
+}

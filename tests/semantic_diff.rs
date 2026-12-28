@@ -267,3 +267,50 @@ fn compares_staged_buffers_and_detects_stale_snapshots_without_writes() {
         ["source_provenance_changed"]
     );
 }
+
+/// (bn-x8x8z)
+#[test]
+fn shows_what_a_package_is_allowed_now() {
+    let tmp = tempfile::tempdir().unwrap();
+    let versions = ["before", "after"].map(|version| tmp.path().join(version));
+    for version in &versions {
+        package(&version.join("low"), "pub same(n: Int) → Int ← n\n");
+        let app = version.join("app");
+        package(
+            &app,
+            "use low as low\npub main(n: Int) → Int ← low.same(n)\n",
+        );
+        let manifest = app.join("tessera.toml");
+        let text = std::fs::read_to_string(&manifest).unwrap();
+        std::fs::write(
+            manifest,
+            text + "\n[dependencies]\nlow = { path = \"../low\" }\n",
+        )
+        .unwrap();
+    }
+    let [before, after] = versions.map(|version| version.join("app"));
+    let allow = |app: &Path, uses: &str| {
+        let text = format!("[low]\nuses = [{uses}]\n");
+        std::fs::write(app.join("tessera.permissions.toml"), text).unwrap();
+    };
+    let nothing = review(&before, &after);
+    assert_eq!(nothing["permissions"], serde_json::json!([]));
+    allow(&after, "");
+    // An empty entry allows as much as none.
+    assert_eq!(
+        review(&before, &after)["before"],
+        review(&before, &after)["after"]
+    );
+    allow(&before, "\"stdout\", \"time\"");
+    allow(&after, "\"time\", \"net\"");
+    let report = review(&before, &after);
+    assert_ne!(report["before"], report["after"]);
+    assert_ne!(report["before"], nothing["before"]);
+    assert_eq!(report["evidence"]["snapshot_changed"], true);
+    assert_eq!(
+        report["permissions"],
+        serde_json::json!([{"package": [], "dependency": "low", "added": ["net"], "removed": ["stdout"]}])
+    );
+    // It changes what is refused, not what the code does.
+    assert_eq!(report["definitions"], serde_json::json!([]));
+}

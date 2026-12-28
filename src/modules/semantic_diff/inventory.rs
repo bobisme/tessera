@@ -27,6 +27,7 @@ pub(super) struct Inventory<'a> {
     pub project: &'a Project,
     packages: BTreeMap<PathBuf, Vec<String>>,
     pub policies: BTreeMap<Vec<String>, Option<Policy>>,
+    pub(super) allowed: BTreeMap<Vec<String>, super::Allowed<'a>>,
     pub declarations: BTreeMap<DefinitionId, Declaration>,
 }
 
@@ -133,6 +134,13 @@ impl<'a> Inventory<'a> {
                 packages.entry(child.clone()).or_insert(route);
             }
         }
+        let allowed = roots
+            .iter()
+            .map(|root| {
+                let package = &project.workspace.packages[*root];
+                (packages[*root].clone(), super::allowed(package))
+            })
+            .collect();
         let policies = roots
             .into_iter()
             .map(|root| {
@@ -147,6 +155,7 @@ impl<'a> Inventory<'a> {
             project,
             packages,
             policies,
+            allowed,
             declarations: BTreeMap::new(),
         };
         for (path, file) in &project.files {

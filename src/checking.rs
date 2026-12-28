@@ -74,14 +74,18 @@ pub fn check_project<'a>(
         checked_entry: false,
         found: vec![],
     };
-    if let Err(refused) = project.check_own_permissions() {
-        return Err(Refused {
-            first: Some(refused),
-            ..Refused::default()
-        });
-    }
-    for unused in project.unused_permissions() {
-        checking.note(&unused);
+    match project.check_own_permissions() {
+        Ok(unused) => {
+            for unused in unused {
+                checking.note(&unused);
+            }
+        }
+        Err(refused) => {
+            return Err(Refused {
+                first: Some(refused),
+                ..Refused::default()
+            });
+        }
     }
     checking.definitions(&|_| true);
     checking.contracts();

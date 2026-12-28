@@ -86,6 +86,19 @@ impl SnapshotId {
             .collect::<Result<Vec<_>, String>>()?;
         let source = project.source_snapshot().to_hex().to_string();
         let entry = relative(&project.workspace.root, Some(&project.workspace.entry));
+        let allowed: Vec<_> = roots
+            .iter()
+            .map(|&root| (ids[root], allowed(&project.workspace.packages[root])))
+            .filter(|(_, allowed)| !allowed.is_empty())
+            .collect();
+        // A project that allows nothing keeps the ID that it had before.
+        if !allowed.is_empty() {
+            return hash(
+                "tessera semantic review snapshot v1",
+                &(source, entry, packages, allowed),
+            )
+            .map(Self);
+        }
         hash(
             "tessera semantic review snapshot v1",
             &(source, entry, packages),
@@ -101,6 +114,7 @@ pub struct Review {
     pub after: SnapshotId,
     pub interface: api_diff::Review,
     pub authority: Vec<AuthorityChange>,
+    pub permissions: Vec<PermissionChange>,
     pub specification_changes: Vec<SpecificationChange>,
     pub retargeted_exports: Vec<ExportChange>,
     pub renames: Vec<Rename>,
@@ -150,6 +164,16 @@ pub struct AuthorityChange {
     pub after: Option<&'static str>,
     /// Manifest fields whose values changed between two allowlists.
     pub changed_fields: Vec<String>,
+}
+
+/// What a package lets one that it uses do, in `tessera.permissions.toml`.
+#[derive(Debug, Serialize)]
+pub struct PermissionChange {
+    pub package: Vec<String>,
+    /// The name of the other one in its `[dependencies]`.
+    pub dependency: String,
+    pub added: Vec<&'static str>,
+    pub removed: Vec<&'static str>,
 }
 
 #[derive(Debug, Serialize)]
@@ -206,6 +230,41 @@ fn relative<'a>(root: &Path, file: Option<&'a Path>) -> Option<&'a Path> {
 }
 
 type Policy = BTreeMap<String, Value>;
+/// Each permission with the name of the package that has it.
+type Allowed<'a> = BTreeSet<(&'a str, &'static str)>;
+
+fn allowed(package: &super::Package) -> Allowed<'_> {
+    let entries = package.permissions.iter();
+    entries
+        .flat_map(|(alias, names)| names.iter().map(move |name| (alias.as_str(), *name)))
+        .collect()
+}
+
+fn permission_changes(a: &Inventory<'_>, b: &Inventory<'_>) -> Vec<PermissionChange> {
+    let mut changes = BTreeMap::new();
+    let packages: BTreeSet<_> = a.allowed.keys().chain(b.allowed.keys()).collect();
+    let none = Allowed::new();
+    for package in packages {
+        let old = a.allowed.get(package).unwrap_or(&none);
+        let new = b.allowed.get(package).unwrap_or(&none);
+        for (alias, name) in old.symmetric_difference(new) {
+            let change = changes
+                .entry((package, alias))
+                .or_insert_with(|| PermissionChange {
+                    package: package.clone(),
+                    dependency: (*alias).to_owned(),
+                    added: vec![],
+                    removed: vec![],
+                });
+            if new.contains(&(*alias, *name)) {
+                change.added.push(*name);
+            } else {
+                change.removed.push(*name);
+            }
+        }
+    }
+    changes.into_values().collect()
+}
 
 fn policy(grants: Option<&super::EffectGrants>) -> Result<Option<Policy>, String> {
     grants
@@ -428,6 +487,7 @@ pub fn compare(old: &Project, new: &Project) -> Result<Review, String> {
         after,
         interface,
         authority,
+        permissions: permission_changes(&a, &b),
         specification_changes,
         retargeted_exports,
         renames,

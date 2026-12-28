@@ -3006,7 +3006,9 @@ main. The JSON report includes:
   inferred capabilities and checked-failure classes, and derived codec
   schemas. Reference locations use package-relative paths and one-based
   lines and UTF-8 byte columns. Package authority changes are reported
-  separately from inferred capabilities.
+  separately from inferred capabilities. `permissions` lists what a
+  `tessera.permissions.toml` allows now and did not before, or no longer
+  allows.
 - Available checked plan summaries and before/after diagnostics. The
   integer planner reports shared slots. Primitive and potential failure
   sites are listed in compiler slot order, which does not predict the

@@ -44,6 +44,7 @@ pub(super) fn package() -> Package {
         dependencies: Default::default(),
         grants: None,
         permissions: Default::default(),
+        needed_before: None,
     }
 }
 

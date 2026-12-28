@@ -7,7 +7,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
 };
@@ -46,6 +46,9 @@ pub struct Package {
     /// What it lets each of its dependencies do.
     #[serde(skip)]
     pub(super) permissions: super::permissions::Permissions,
+    /// The effects that the version before an update named, if the lock knows.
+    #[serde(skip)]
+    pub(super) needed_before: Option<BTreeSet<String>>,
 }
 
 #[derive(Deserialize)]
@@ -226,6 +229,7 @@ impl Workspace {
             dependencies: BTreeMap::new(),
             grants: None,
             permissions: Default::default(),
+            needed_before: None,
         };
         Self {
             lock_changes: vec![],
@@ -327,7 +331,7 @@ impl Workspace {
         } else {
             BTreeMap::new()
         };
-        let lock_changes = resolution.finish(&packages)?;
+        let lock_changes = resolution.finish(&mut packages)?;
         Ok(Self {
             lock_changes,
             entry,
@@ -436,6 +440,7 @@ fn load(
             dependencies,
             grants: manifest.grants,
             permissions,
+            needed_before: None,
         },
     );
     stack.pop();

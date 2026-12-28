@@ -1,10 +1,10 @@
 //! Only explicit fetch/update operations invoke Git. Read regular blobs from
 //! the object database, bypassing checkout filters, hooks and submodules.
 use super::Package;
-use super::package::GitIdentity;
+use super::{package::GitIdentity, permissions};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     env, fs,
     io::Write,
     path::{Component, Path, PathBuf},
@@ -31,6 +31,13 @@ struct Record {
     version: Option<String>,
     edition: String,
     dependencies: BTreeMap<String, String>,
+    /// The effects that the code of a git package names, and those of the
+    /// version that an update replaced. Only for what a refusal says: neither
+    /// allows anything, and a lock without them is as good.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    needs: Option<BTreeSet<String>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    needed_before: Option<BTreeSet<String>>,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq)]
 struct Pin {
@@ -277,14 +284,40 @@ impl Resolution {
         Ok(path)
     }
 
-    pub fn finish(mut self, packages: &BTreeMap<PathBuf, Package>) -> Result<Vec<String>, String> {
+    /// What the lock knows of the effects of a package, now and before.
+    fn known_needs(&self, path: &Path) -> [Option<BTreeSet<String>>; 2] {
+        // A folder can change without a fetch, a commit can not.
+        let old = self.old.as_ref().filter(|_| self.is_pinned(path));
+        let record = |identity: &str| old.and_then(|lock| lock.packages.get(identity));
+        if let Some(same) = record(&self.identity(path)) {
+            return [same.needs.clone(), same.needed_before.clone()];
+        }
+        let replaced = record(&self.previous_identity(path));
+        [None, replaced.and_then(|replaced| replaced.needs.clone())]
+    }
+
+    fn is_pinned(&self, path: &Path) -> bool {
+        self.checkouts.contains_key(path)
+    }
+
+    pub fn finish(
+        mut self,
+        packages: &mut BTreeMap<PathBuf, Package>,
+    ) -> Result<Vec<String>, String> {
         if self.options.as_ref().is_some_and(|o| o.update.is_some()) && !self.updated {
             return Err("update expects a direct Git dependency alias".into());
         }
         if self.next.git.is_empty() && self.old.is_none() {
             return Ok(vec![]);
         }
-        for (path, p) in packages {
+        let writes = self.options.as_ref().is_some_and(|o| !o.locked);
+        let mut before = vec![];
+        for (path, p) in &*packages {
+            let [mut needs, needed_before] = self.known_needs(path);
+            if writes && needs.is_none() && self.is_pinned(path) {
+                needs = permissions::needs(packages, path);
+            }
+            before.push((path.clone(), needed_before.clone()));
             self.next.packages.insert(
                 self.identity(path),
                 Record {
@@ -296,8 +329,13 @@ impl Resolution {
                         .iter()
                         .map(|(k, v)| (k.clone(), self.identity(v)))
                         .collect(),
+                    needs,
+                    needed_before,
                 },
             );
+        }
+        for (path, before) in before {
+            packages.get_mut(&path).unwrap().needed_before = before;
         }
         if self.old.as_ref() == Some(&self.next) {
             return Ok(vec![]);
@@ -307,7 +345,7 @@ impl Resolution {
         }
         let mut changes = vec![];
         let mut remaining = self.old.as_ref().map(|l| l.git.clone()).unwrap_or_default();
-        for (path, p) in packages {
+        for (path, p) in &*packages {
             for alias in p.dependencies.keys() {
                 let key = format!("{}:{alias}", self.identity(path));
                 let Some(pin) = self.next.git.get(&key) else {
