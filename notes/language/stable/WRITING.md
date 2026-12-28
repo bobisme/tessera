@@ -134,7 +134,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
   `(whole, part) ← pair`. A name is bound once in its block; another arm next to it, a later `match` or another function may use it again.
 - A binding can state its type, which an empty value needs: `seen: Set I64 ← Set.from([])`.
-  Local functions: `double ← x ↦ x × 2`, `free(j: I64) → Bool ← j > n`. A constant is a top-level `limit ← 100`;
+  Local functions: `double ← x ↦ x × 2`, `free(j: I64) → Bool ← j > n`. A constant is a top-level `limit ← 100`, or with its type `start: Game ← ⟨...⟩`;
   it may be any expression.
 - `if a then b else c`, also `else if`. After `then`, `else` and the arrow of a `match` case, several lines may follow, indented:
   bindings, then the value.
@@ -149,7 +149,8 @@ not get in the way of the function `count(...)` or `lines(...)`.
   A `BigInt` calculates with an `I64`: `big × 2 + n`. But an `I64` does not become one by itself, so write `BigInt.from(a) × b`: `a × b` alone
   would be worked out in 64 bits first. Back it goes with `I64.from(big)`, an `Option`.
 - An `I64[1..=9]` fits wherever an `I64` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
-  `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again.
+  `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again. A number written out fits if it lies in the range, `f(4)`, and what fits also fits
+  inside a tuple or an array. `type Day ← I64[1..=7]` gives a range a name.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
   match for in is with and or not true false assert` (`with` has no use yet). `use pub opaque type test property`, and in packages
   `replaced deprecated group`, are special only at the start of a
@@ -162,7 +163,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - `*` `/` `==` `!=` `<=` `>=` also work for `×` `÷` `=` `≠` `≤` `≥`, and `fmt` writes the signs. Logic is `a ∧ b`, `a ∨ b`, `¬a`; `and`, `or` and
   `not` mean the same. `x ∈ xs` and `x ∉ xs`, also `x in xs` and `x not in xs`, ask whether an array, a set or a
   text contains something, or a `Dict` a key. `-x` is a negative.
-  `1 ≤ n ≤ 9` works. Texts are ordered by the code of their characters: digits, capitals, small letters.
+  `1 ≤ n ≤ 9` works, and so does `0 ≤ n < 9`. Texts are ordered by the code of their characters: digits, capitals, small letters.
 - What binds closest comes first: `x?`, `f(x)`, `xs[i]`; `-x`, `¬x`; `×` `÷` `//` `@`; `+` `-`; `..<` `..=`; `=` `<` `∈` `is` and the like; `∧`; `∨`; `→`.
   So `wanted - got → abs` is `abs(wanted - got)`, and `¬` needs brackets in front of a comparison: `¬(a < b)`. `if`, `match` and a
   lambda reach as far as they can: in `if full then xs else ys → sort` only `ys` is sorted.
@@ -170,7 +171,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - `if` always has an `else`: `if verbose then io.print("reading")? else ()`. A line whose value nobody uses is refused, such as
   `io.print("reading")` without the `?`.
 - An `F64` is seldom exact, `0.1 + 0.2` is not `0.3`. So compare it with a tolerance: `assert mean = 2.5 ± 0.01`, also item by item for
-  arrays. `±` stands only behind `=` and `≠`; `+-` is the plain spelling.
+  arrays. Arrays of different lengths are not equal. `±` stands only behind `=` and `≠`; `+-` is the plain spelling.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
   down, `-7 // 2 ⇒ -4`, and goes with `modulo`. `quotient` cuts toward zero and goes with `remainder`. An `F64` holds about 16 digits,
   so for exact results with larger numbers use `//`, not `÷`.
@@ -414,7 +415,8 @@ main() → Result Unit (cli.Exit | IOError)
   `Secret.from(text)` makes one. Use it for every key and password.
 - `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
-  `pub use self.report (total)` offers a name of another file as your own.
+  `pub use self.report (total)` offers a name of another file as your own; it can be used in this file too.
+  A type brings along the `pub` functions that stand below it.
 - `Err(cli.exit(code, message))` from `main` prints the message to stderr and ends with that code, 1 to 125. A newline is
   added; an empty message prints nothing. `main` can also return `Result Unit String`: an `Err` is printed and ends with 1.
 - `io.print(line)` adds a newline and gives a `Result Unit IOError`, so it can be the last line of `main`; in between, write
@@ -668,7 +670,7 @@ tryFold(xs, start: b, step: (b, a) → Result b e) → Result b e
 partition(xs, test: a → Bool) → (Array a, Array a)                         # those for which it is true come first
 splitResults(xs: Array (Result a e)) → (Array a, Array e)                  # the good ones and the errors, each in order
 sum(xs) → a                             product(xs) → a                    # 0 and 1 for an empty array
-min(xs) → Option a                      max(xs) → Option a                 # minBy(xs, key) and maxBy → Option a
+min(xs) → Option a                      max(xs) → Option a                 # minBy(xs, key) and maxBy → Option a, the first of equal ones
 sort(xs) → Array a                      sortBy(xs, key: a → k) → Array a   # key may be a tuple; equal keys stay in order
                                         # descending(x) turns one key around: (descending(r.sum), r.name)
 sortWith(xs, compare: (a, a) → I64)     reverse(xs) → Array a
@@ -765,21 +767,22 @@ io.readText() → String                  io.lines() → Stream String IOError i
 ```
 
 JSON: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
-`(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
+`(Array Sale).fromJson(text)` reads a list. Records and a `Dict String a` are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
 A type with a single case around one value is written as that value: `Meters(3.5)` is `3.5`. A second case would change that.
-Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field and a broken rule are an `Err`. For files that a person writes, take
+Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field, a value of another type, a word that is no case and a broken rule are an `Err`. The error names the place:
+`[1].priority: "critical" is none of low, normal, high`. For files that a person writes, take
 `Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
 
 CSV *(proposed)*: `(Array Sale).fromCsv(text)` gives a `Result (Array Sale) CsvError`, and `toCsv(sales)` writes a table. The first line has the
 names of the columns, and a field takes the column of its name, wherever it stands. Columns and missing ones are treated as fields in JSON:
-one that the type does not have is ignored. An empty cell is `None` for an `Option`, and an `Err` for a number. The error names the line and the
-column. A cell can be a text, a number, a `Bool`, a `Date` or a case that holds nothing.
+one that the type does not have is ignored. An empty cell is `None` for an `Option`, and an `Err` for a number. A broken rule of the type is an `Err` too.
+The error names the line of the file, where the header is line 1, and the column: `line 3, amount: "8O" is not a number`. A cell in double quotes may hold commas. A cell can be a text, a number, a `Bool`, a `Date` or a case that holds nothing.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera cannot write stands in
 quotes, wherever it stands: `⟨"content-type": String, size: I64⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
-for JSON: `type State ← Open as "open" | OnHold as "on-hold"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
+for JSON: `type State ← Open as "open" | OnHold as "on-hold"`, also in an order, `Low as "low" < High as "high"`; `f"{state}"` still gives `OnHold`. One type is enough while the JSON and what the program works
 with look the same. As soon as they differ, write two types and a function between them:
 
 ```tessera
@@ -809,11 +812,11 @@ Date.parse(text) → Result Date DateError        # only the form 2024-02-28, an
 addDays(date, n) → Date                         toDays(date) → I64                   # subtract two for the days between
 weekday(date) → I64                             # 1 is Monday; f"{date}" gives 2024-02-28; < compares
 use std.random          # (proposed)
-random.key(42) → Key                            # the same key gives the same numbers at every start
+random.key(42) → random.Key                     # from a number of 0 or more; the same key gives the same numbers at every start
 random.derive(key, label) → Key                 # a key for each draw: random.derive(key, i); one key gives one number, however often you ask
-random.uniformI64(key, lower, upper) → I64      # without upper: uniformI64(key, 1, 7) is a die
+random.uniformI64(key, lower, upper) → I64      # upper itself never comes up: uniformI64(key, 1, 7) is a die
 random.uniformF64(key) → F64                    # from 0 to below 1
-random.systemSeed() → Result Key RandomError    # another key at each start; uses random.system
+random.systemSeed() → Result Key RandomError    # another key at each start; uses random, the others need no effect
 use std.regex
 regex.matches(text, pattern) → Bool             # regex.matches("a12", r"^[a-z][0-9]+$") ⇒ true
 regex.split(text, pattern) → Array String       # also regex.replace(text, pattern, new)

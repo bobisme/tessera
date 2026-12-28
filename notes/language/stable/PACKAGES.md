@@ -20,7 +20,7 @@ A program that uses your package has to allow what it does outside of the progra
   wherever it was stored. Tasks need no permission, and neither does a file or a connection that somebody hands over.
 - A new version that needs more stops everybody who updates, and the message says so. Ask for as little as you can.
 
-With `net`, a package needs the permission to pick an address, not to use one that it is handed. So write a package that talks to a
+*(The web is still proposed.)* With `net`, a package needs the permission to pick an address, not to use one that it is handed. So write a package that talks to a
 server in this way, and it needs no entry:
 
 ```tessera
@@ -56,6 +56,12 @@ pub deprecated heavy(weight: I64) → Bool ← weight > 20000
 ```
 
 **Another result:** a function that does something else needs a name of its own. Do not change what an old name does.
+
+**A type with a rule in a new function:** name its `make` in the comment and in what you write to your users, `Rate.make(⟨from, to, factor⟩)?`.
+A plain record is refused there, unless its values are written out.
+
+**Another look in text:** `f"{amount}"` works for every type from the start. If you change it later, other programs print something else, and
+nothing warns them. So give a type its look in its first version, or wait for the next major version.
 
 Remove old functions with the next major version, not before.
 

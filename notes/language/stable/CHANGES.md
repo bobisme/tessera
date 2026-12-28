@@ -203,5 +203,6 @@ Fifteen programs, 3,400 lines, written from this description alone by authors wh
 `~/.cache/tessera-ready/next` and `bn-gd5v2`. An independent review of the first six found no line that broke the page, 30 places where
 the page was silent, and one hole, which rules on types close. None of it has been compiled. The third round tried streams,
 contracts, packages, secrets, files and starting programs, and a second review covered what was new (`round3` in the same place).
+A sixth round, five programs with the signs, numbers, tables and a package of several files, found no use against the pages.
 What was repaired after it has not been tried by anyone. The refusal of a package was tried
 with twelve agents and a stand-in for `check` (`bn-x8x8z`).
