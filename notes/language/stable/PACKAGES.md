@@ -17,7 +17,7 @@ A program that uses your package has to allow what it does outside of the progra
 - Only the functions that somebody reaches count, and a function that they pass in counts as theirs. You cannot allow your own packages
   more than you may do yourself. The standard library needs no entry.
 - An effect belongs to the package in whose code the name of the operation stands, such as `io.print`, whoever calls the function and
-  wherever it was stored. Tasks need no permission, and neither does a file or a connection that somebody hands over *(proposed)*.
+  wherever it was stored. Tasks need no permission, and neither does a file or a connection that somebody hands over.
 - A new version that needs more stops everybody who updates, and the message says so. Ask for as little as you can.
 
 With `net`, a package needs the permission to pick an address, not to use one that it is handed. So write a package that talks to a

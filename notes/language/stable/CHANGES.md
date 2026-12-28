@@ -49,7 +49,7 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `Matrix F64 m n` | `Array F64 [m, n]` | `bn-ne9o6` | yes |
 | `sum(grid)` adds all numbers; `x → sumAxis 1` | refused; `sum(flatten(grid))`, `map(grid, sum)`, `map(transpose(grid), sum)` | `bn-3ofmy` | types |
 | `a + b` repeats an axis of length 1, or a missing one, to fit | refused; `map(a, row ↦ row + b)` | `bn-3ofmy` | types |
-| `einsum`, `swapAxes`, `sliceAxis`, `compact` | the same, experimental *(proposed)* | `bn-3ofmy` | - |
+| `einsum`, `swapAxes`, `sliceAxis`, `compact` | the same, experimental | `bn-3ofmy` | - |
 | `Seq Seq Int` | `Array (Array I64)`: brackets around what is longer than a word | `bn-3ofmy` | yes |
 | `Box[a]`, `Box[Int]` | `Box a`, `Box I64` | `bn-1o23v` | yes |
 | `type sighting ← ...` | `type Sighting ← ...` | `bn-2x50s` | yes |
@@ -95,13 +95,14 @@ Programs in `notes/investigations` are left alone, since they are records of wha
 | `use std.text as text`, `text.splitOn(line, ",")` | `String.split(line, ",")`, no import | `bn-2ue95` | yes |
 | `seq.contains(x, xs)`, `mapInsert(k, v, m)`, `mapSome(f, x)` | `Array.contains(xs, x)`, `Dict.insert(m, k, v)`, `Option.map(x, f)` | `bn-2ue95` | yes |
 | `mapGet(k, m)` stops, `mapLookup(k, m)` gives an `Option` | `must(m[k])`, `m[k]`: the same as `Dict.get(m, k)`, always an `Option` | `bn-2ue95` | yes |
+| `toF64(n)`, `toInt(byte)`, `fromRunes(runes)`; `text.parseInt(word)`, `text.parseF64(word)` | `F64.from(n)`, `I64.from(byte)`, `String.from(runes)`; `I64.parse(word)`, `F64.parse(word)` | `bn-spov8` | types |
 | `mapFromEntries(pairs)` | `Dict.from(pairs)` | `bn-2ue95` | yes |
 | `Cancelled` in `std.task` | `Canceled` | `bn-2ue95` | yes |
 | `seq.zip(a, b)` gives a `Result`, with an `Err` for unequal lengths; `seq.zipShortest(a, b)` | `zip(a, b)` stops at the shorter one | `bn-2ue95` | hand (1 / 0 / 0); yes for `zipShortest` (5 / 0 / 0) |
-| `seq.chunks(n, xs)` gives a `Result`, with an `Err` for a width below 1 | `chunks(xs, n)` gives the array; a width below 1 stops *(proposed)* | `bn-2ue95` | hand (1 / 0 / 0) |
+| `seq.chunks(n, xs)` gives a `Result`, with an `Err` for a width below 1 | `chunks(xs, n)` gives the array; a width below 1 stops | `bn-2ue95` | hand (1 / 0 / 0) |
 | `seq.windows(n, xs)` gives a `Result` in the same way | `windows(xs, n)` gives the array, as `chunks` does | `bn-2ue95` | hand (2 / 4 / 0) |
 | The built-in `take 5` stops on an array that is shorter; `seq.take` gives what there is | `take(xs, 5)` gives what there is | `bn-2ue95` | types (53 / 309 / 43): a program that relies on the stop says so with `requires` or an `assert` |
-| `stats.mean(ints)` and the like | `stats.mean(map(ints, toF64))` | `bn-18awq` | types |
+| `stats.mean(ints)` and the like | `stats.mean(map(ints, F64.from))` | `bn-18awq` | types |
 | `fs.readText`, `writeText`, `rename` stop; `tryReadText`, `tryWriteText`, `tryRename` give a `Result` | the plain names give a `Result`; `must(...)` stops | `bn-kqim4` | yes |
 | `io.tryPrint`, `io.printOrFail` | `io.print`, `must(io.print(...))` | `bn-kqim4` | yes |
 | `date.make(2026, 2, 28)` and `date.parseDate` give an `Option` | `Date.make(⟨year, month, day⟩)` and `Date.parse` give a `Result` | `bn-kqim4`, `bn-10svn` | types |
@@ -174,8 +175,9 @@ Advice, breaks nothing: `None()` becomes `None` (`bn-2m4ee`), and `loopFuel(step
 | Defaults for fields: `top: I64 ← 10`, and `⟨top: 2, ..⟩` to take the rest | `bn-1ldg4` |
 | `x ∈ xs`, `x ∉ xs`, also `x in xs`: the same as `contains(xs, x)` | `bn-2ne5m` |
 | `¬a` for `not a`; `fmt` writes `∧`, `∨` and `¬` for `and`, `or` and `not` | `bn-wxvb0` |
-| `BigInt`, whole numbers of any size: `big × 2 + n`, `BigInt(a) × b` | `bn-2ejx2` |
+| `BigInt`, whole numbers of any size: `big × 2 + n`, `BigInt.from(a) × b` | `bn-2ejx2` |
 | Comparing with a tolerance: `mean = 2.5 ± 0.01` | `bn-3daez` |
+| A CSV table as rows of a type: `(Array Sale).fromCsv(text)`, `toCsv(sales)` *(proposed)* | `bn-3vt6k` |
 | A pattern in a condition: `x is Some(n) and n > 3` | `bn-307gc` |
 | `a // b` and `floorDiv(a, b)`: division that rounds down | `bn-3pkg2` |
 | Old functions that say how to replace them, and `check --fix`: `pub replaced area(...)` | `bn-eafp9` |

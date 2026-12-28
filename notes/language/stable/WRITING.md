@@ -20,7 +20,7 @@ limit ← 500
 places ← ["marsh", "lake", "forest"]
 
 parseCount(word: String) → Result I64 String ←
-  match parseI64(word)
+  match I64.parse(word)
     Ok(n) if 1 ≤ n ≤ limit → Ok(n)
     Ok(n) → Err(f"{n} is not in 1 to {limit}")
     Err(_) → Err(f"\"{word}\" is not a number")
@@ -130,7 +130,7 @@ not get in the way of the function `count(...)` or `lines(...)`.
 ## Definitions and expressions
 
 - A definition starts in column one, in any order. Give every parameter and the result a type. A helper may leave them all out,
-  a `pub` function may not *(proposed)*.
+  a `pub` function may not.
   Bodies are indented: bindings `name ← value`, then the result. A binding can take a tuple or a record apart:
   `(whole, part) ← pair`. A name is bound once in its block; another arm next to it, a later `match` or another function may use it again.
 - A binding can state its type, which an empty value needs: `seen: Set I64 ← Set.from([])`.
@@ -140,14 +140,14 @@ not get in the way of the function `count(...)` or `lines(...)`.
   bindings, then the value.
 - Types: `I64` (whole numbers of 64 bits), `I64[1..=9]` (a part of them), `BigInt` (whole numbers of any size), `F64`, `Bool`, `String`, `Rune` (one character, `'a'`), `Unit` (its value is `()`),
   `Array a`, `Dict k v`, `Set k`, `Option a`, `Result a e`, tuples `(I64, String)`, functions `(I64, I64) → Bool`.
-  `pair.0` is the first part of a tuple *(proposed)*.
+  `pair.0` is the first part of a tuple.
   Put brackets around a compound argument: `Array (Array I64)`, `Result (Option I64) String`.
 - A whole number written out is an `I64`, `count ← 42`, unless another number is wanted: `share: F64 ← 42`. There is no `Int`.
   An `I64` that would need more than 64 bits, about 9 × 10¹⁸, stops the program; it never wraps around. `BigInt` is for larger numbers;
   it comes after the first stable version.
   `sum` and `product` stop only if their result does not fit, not because of a step in between; a `fold` stops at the step.
-  A `BigInt` calculates with an `I64`: `big × 2 + n`. But an `I64` does not become one by itself, so write `BigInt(a) × b`: `a × b` alone
-  would be worked out in 64 bits first. Back it goes with `toI64(big)`, an `Option` *(proposed)*.
+  A `BigInt` calculates with an `I64`: `big × 2 + n`. But an `I64` does not become one by itself, so write `BigInt.from(a) × b`: `a × b` alone
+  would be worked out in 64 bits first. Back it goes with `I64.from(big)`, an `Option`.
 - An `I64[1..=9]` fits wherever an `I64` is wanted. The other way around, compare first: after `if 1 ≤ n ≤ 9 then` or in the case
   `1..=9 →` of a `match n`, `n` is an `I64[1..=9]`. `n + 1` is an `I64` again.
 - Types and cases start with a capital, everything else with a lowercase letter. Reserved: `if then else
@@ -174,7 +174,10 @@ not get in the way of the function `count(...)` or `lines(...)`.
 - `÷` of whole numbers gives an `F64`: `7 ÷ 2 ⇒ 3.5`; of two `F32` an `F32`. Whole division is `7 // 2 ⇒ 3`; it rounds
   down, `-7 // 2 ⇒ -4`, and goes with `modulo`. `quotient` cuts toward zero and goes with `remainder`. An `F64` holds about 16 digits,
   so for exact results with larger numbers use `//`, not `÷`.
-  An `I64` and an `F64` do not mix, except for a number written out and a `length`: write `toF64(n) × x`.
+  An `I64` and an `F64` do not mix, except for a number written out and a `length`: write `F64.from(n) × x`.
+- **The type you want comes first.** `F64.from(n)`, `String.from(runes)` and `Set.from(items)` make it of another value; `I64.parse(text)` and
+  `Date.parse(text)` read a text and give a `Result`. Name such functions of your own types in the same way. `I64.from(2.7)` is refused:
+  choose `round`, `floor`, `ceiling` or `truncate`.
 - `[1, ..xs, ..(if long then [2] else [])]` puts the items of other arrays in.
 - Inside brackets of any kind a line may end anywhere, and a function, `match` or `if` may take several lines:
 
@@ -254,7 +257,7 @@ type Score ← ⟨points: I64, most: I64⟩
   above, a name of the pattern around it or a constant, also an imported one: `Some(limit)` would not compare
   with `limit`. Write `Some(n) if n = limit`. Only the matched name itself may come again: `match user` with `Some(user)`.
 - `x is PATTERN` asks for one pattern and gives a `Bool`. Its names can be used where the test has succeeded, behind `∧` and `then`,
-  and behind the arrow of a guard *(proposed)*:
+  and behind the arrow of a guard:
 
 ```tessera
 if token is Name(text) ∧ length(text) > 3 then text else "?"
@@ -275,7 +278,7 @@ does the same with `Some` and `None`. It may stand anywhere in an expression; af
 ```tessera
 type Problem ← TooShort | BadNumber(String)
 
-number(word: String) → Result I64 Problem ← mapErr(parseI64(word), _ ↦ BadNumber(word))
+number(word: String) → Result I64 Problem ← mapErr(I64.parse(word), _ ↦ BadNumber(word))
 numbers(all: Array String) → Result (Array I64) Problem ← tryMap(all, number)
 third(all: Array String) → Result I64 Problem ←
   word ← okOr(get(all, 2), TooShort)?
@@ -363,7 +366,7 @@ gcd(a: I64, b: I64) → I64 ←
 loopFuel(1, 50, n ↦ if n > 99 then Stop(n) else Continue(n × 3)) ⇒ Ok(243)
 ```
 
-- `iterate(start, n, step)` applies a step `n` times: `iterate(1, 3, x ↦ x × 2) ⇒ 8` *(proposed)*.
+- `iterate(start, n, step)` applies a step `n` times: `iterate(1, 3, x ↦ x × 2) ⇒ 8`.
 - A function may call itself on a part of its argument (a field, an item, `rest`), or on a smaller number. `shrinks` says which
   number, and it is proved or checked like that of a loop; it can be left out if one `I64` argument goes down in every call. A list that is
   split or filtered needs it: `shrinks length(xs)`. So do functions that call each other: each has its own `shrinks`, and its number has to be
@@ -390,7 +393,7 @@ readScores(path: String) → Result (Array I64) (IOError | Problem)
   uses fs.read
   ←
   input ← fs.readText(path)?                      # at most 8 MiB; fs.lines(path) for more
-  tryMap(enumerate(lines(input)), ((index, line)) ↦ mapErr(parseI64(line), _ ↦ BadLine(index + 1)))
+  tryMap(enumerate(lines(input)), ((index, line)) ↦ mapErr(I64.parse(line), _ ↦ BadLine(index + 1)))
 
 main() → Result Unit (cli.Exit | IOError)
   uses args, fs.read, stdout
@@ -408,11 +411,10 @@ main() → Result Unit (cli.Exit | IOError)
 - `env.get("HOME")` is an `Option String`: `None` if the variable is not set. It stops if the value is not valid text. `env.rawGet` gives a `Result` with the value as it is.
 - `env.secret("API_KEY")` is an `Option (Secret String)`. A `Secret` cannot be printed, compared or turned into text; `check`
   refuses it. Only what needs one takes it, such as a header of a request. Text made with one is a `Secret` too: `f"Bearer {key}"`.
-  `Secret.of(text)` makes one. Use it for every key and password.
-- `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it
-  *(the name is proposed)*.
+  `Secret.from(text)` makes one. Use it for every key and password.
+- `debug(x)` prints to stderr in `run` and `test` and hands the value on. It needs no `uses`, and `tessera build` refuses it.
 - `use std.fs` makes the module `fs` available; `use std.fs (readText)` a single name; `use self.report` a file of your own.
-  `pub use self.report (total)` offers a name of another file as your own *(proposed)*.
+  `pub use self.report (total)` offers a name of another file as your own.
 - `Err(cli.exit(code, message))` from `main` prints the message to stderr and ends with that code, 1 to 125. A newline is
   added; an empty message prints nothing. `main` can also return `Result Unit String`: an `Err` is printed and ends with 1.
 - `io.print(line)` adds a newline and gives a `Result Unit IOError`, so it can be the last line of `main`; in between, write
@@ -440,7 +442,7 @@ grid @ transpose(grid) ⇒ [[14, 32], [32, 77]]    # the product of two matrices
   the number of rows, `grid[0]` the first one, `grid[0][2]` a number, and `map`, `filter` and `reverse` work on rows.
 - `+ - × ÷`, `²` and `-x` work item by item. Two arrays need the same lengths, known to the compiler. A single number goes with every item.
   **Nothing is repeated to make sizes fit:** to add a row to every row, write `map(grid, row ↦ row + extra)`.
-- Functions do not work item by item: `map(xs, abs)`, `map(row, toF64)`.
+- Functions do not work item by item: `map(xs, abs)`, `map(row, F64.from)`.
 - `sum(grid)` is refused, because a row has no `0`: that depends on its length. Say which sum you mean, as above.
 - **What the compiler knows about lengths:** arrays written out; names in signatures; `map`, `tryMap`, `sort`, `reverse`, `enumerate`, `scan`, `set`,
   `swap` and the operators keep a length, and so does `zip` of two arrays of equal length; `transpose` turns two around; `0..<n`, `Array.repeat(n, 0.0)` and
@@ -645,7 +647,7 @@ totalArea(shapes: Array s) → F64
 
 - Built-in groups: `Eq` (`=`: everything but functions, streams and a `Secret`), `Ord` (`<`), `Key` (key of a `Dict`, item of a `Set`: not `F64`, `F32`, functions or a `Dict`, nor
   what contains them), `Num` (`+ - ×`, `0`, `1`, `=`; no order),
-  `Whole` (a `Num` with `<`, `quotient`, `remainder`, `toF64`, also a `Key`), `Float` (a `Num` with `<`, `÷`, `sqrt`, `-x`, `toF64`). Several, also mixed:
+  `Whole` (a `Num` with `<`, `quotient`, `remainder` and `F64.from`, also a `Key`), `Float` (a `Num` with `<`, `÷`, `sqrt`, `-x` and `F64.from`). Several, also mixed:
   `where Ord s, scale(s, I64) → s`. Tuples have an order if their parts do. `f"{x}"` works for every type but a `Secret`.
 - `where area(s) → F64` accepts every type that has such a function, also one from another file. Nothing has to be declared.
 - To use a type that lacks the function, turn it into one that has it: `totalArea(map(boxes, toShape))`.
@@ -682,9 +684,9 @@ flatten(parts: Array (Array a)) → Array a                                  # t
 enumerate(xs) → Array (I64, a)          zip(xs, ys) → Array (a, b)         # zip stops at the shorter one
 flatMap(xs, f: a → Array b) → Array b
 groupBy(xs, key: a → k) → Dict k (Array a)                                 # each group in the order of xs
-frequencies(xs) → Dict a I64            # how often each item occurs (proposed)
+frequencies(xs) → Dict a I64            # how often each item occurs
 chunkBy(xs, key: a → k) → Array (k, Array a)                               # runs of equal keys
-chunks(xs, width) → Array (Array a)     windows(xs, width) → Array (Array a)
+chunks(xs, width) → Array (Array a)     windows(xs, width) → Array (Array a)    # a width below 1 stops
 join(pieces: Array String, separator: String) → String
 Array.repeat(n: I64, item: a) → Array a
 ```
@@ -703,11 +705,11 @@ contains(text, part) → Bool             replace(text, old, new) → String   #
 stripPrefix(text, prefix) → Option String                                  # None without it; also stripSuffix
 removePrefix(text, prefix) → String     # unchanged without it; also removeSuffix
 lower(text) → String                    upper(text) → String
-parseI64(text) → Result I64 NumberError                                    # parseI64("+07") ⇒ Ok(7)
-parseF64(text) → Result F64 NumberError
+I64.parse(text) → Result I64 NumberError                                    # I64.parse("+07") ⇒ Ok(7)
+F64.parse(text) → Result F64 NumberError
 padStart(text, width, fill: Rune) → String                                 # padStart("7", 3, '0') ⇒ "007"
 padEnd(text, width, fill: Rune) → String
-toRunes(text) → Array Rune              fromRunes(runes: Array Rune) → String
+toRunes(text) → Array Rune              String.from(runes: Array Rune) → String
 isDigit(rune) → Bool  # 0 to 9 only     codePoint(rune) → I64              # also isLetter, isUpper, isLower, isSpace
 ```
 
@@ -735,7 +737,7 @@ toOption(result) → Option a             andThen(x, f)                      # f
 quotient(a, b) → a                      remainder(a, b) → a                # quotient(-7, 2) ⇒ -3, remainder(-7, 2) ⇒ -1
 modulo(a, b) → a                        abs(n)                             # modulo(-7, 2) ⇒ 1
 min(a, b)                               max(a, b)                          # everything with <; also compare(a, b) → I64: -1, 0 or 1
-gcd(a, b) → a                           toF64(n) → F64
+gcd(a, b) → a                           F64.from(n) → F64
 floor(x: F64) → I64                     sqrt(x) → a                        # also ceiling, round, truncate
 formatFixed(x: F64, places: I64) → String                                  # formatFixed(2.0, 2) ⇒ "2.00"
                                         # halves go to the even side, as in Python: round(2.5) ⇒ 2, formatFixed(124.25, 1) ⇒ "124.2"
@@ -762,13 +764,18 @@ io.printError(line)                     # to stderr
 io.readText() → String                  io.lines() → Stream String IOError itself
 ```
 
-JSON *(the names are proposed)*: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
+JSON: `toJson(x)` gives the text of a value, `Config.fromJson(text)` a `Result Config JsonError`, and
 `(Array Sale).fromJson(text)` reads a list. Records are objects, `None` is `null`, cases are `"Empty"` and `{"Circle": 3}`, a `Date` is a text.
 A type with a single case around one value is written as that value: `Meters(3.5)` is `3.5`. A second case would change that.
 Fields that the type does not have are ignored. A missing field gets its default, or `None` if it has none and is an `Option`; any other missing field and a broken rule are an `Err`. For files that a person writes, take
 `Config.fromJsonStrict(text)`: there an unknown field is an `Err` too, also in the records inside, so that a mistyped
 name does not go unnoticed. The error names all of them with their places, such as `servers[2].allowdDown: unknown field`.
 Functions, streams, a `Secret` and opaque types without a `toJson` of their own have no JSON.
+
+CSV *(proposed)*: `(Array Sale).fromCsv(text)` gives a `Result (Array Sale) CsvError`, and `toCsv(sales)` writes a table. The first line has the
+names of the columns, and a field takes the column of its name, wherever it stands. Columns and missing ones are treated as fields in JSON:
+one that the type does not have is ignored. An empty cell is `None` for an `Option`, and an `Err` for a number. The error names the line and the
+column. A cell can be a text, a number, a `Bool`, a `Date` or a case that holds nothing.
 
 The names in JSON are the names of the fields, so write them as the other side does. A name that Tessera cannot write stands in
 quotes, wherever it stands: `⟨"content-type": String, size: I64⟩`, `part."content-type"`. Nothing renames a field. A case can have a word of its own
@@ -788,12 +795,12 @@ leads to one server. `http.get(site, path)` and
 outside of 200 to 299 is `Err(http.Status(code, body))`. No answer is `http.NoAnswer` or `http.TimedOut`.
 `http.siteWith(address, headers: Dict String (Secret String))` when each request needs a key. `url.encode(text)` for what goes into a path.
 
-Only what this page shows is promised. Other modules, such as `std.task`, `std.net` and `std.json`, are experimental *(proposed)*, and so is
+Only what this page shows is promised. Other modules, such as `std.task`, `std.net`, `std.json` and `std.csv`, are experimental, and so is
 `parMap(xs, f)`, a `map` that may use several cores, for an `f` without effects.
-Experimental are also *(proposed)*: `∑i,j x[i] × x[j]`, `sim` and `bench` declarations, `noSuspend`, and `discard(result)`.
+Experimental are also: `einsum`, `swapAxes`, `sliceAxis`, `compact`, `∑i,j x[i] × x[j]`, `sim` and `bench` declarations, `noSuspend`, and `discard(result)`.
 
-More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`), `std.csv`,
-`std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, toF64))`), `std.random`, `std.http`, and
+More modules, to import: `std.cli`, `std.env`, `std.url`, `std.time` (`time.now()`, `time.sleep(time.seconds(1))`),
+`std.stats` (`stats.mean(xs: Array a) → a where Float a`: for whole numbers `stats.mean(map(ns, F64.from))`), `std.http`, and
 
 ```text
 use std.date (Date)     # type Date ← ⟨year: I64, month: I64, day: I64⟩, with the rule that the day exists
@@ -801,6 +808,12 @@ Date.make(⟨year, month, day⟩) → Result Date BrokenRule      # as for every
 Date.parse(text) → Result Date DateError        # only the form 2024-02-28, and only days that exist
 addDays(date, n) → Date                         toDays(date) → I64                   # subtract two for the days between
 weekday(date) → I64                             # 1 is Monday; f"{date}" gives 2024-02-28; < compares
+use std.random          # (proposed)
+random.key(42) → Key                            # the same key gives the same numbers at every start
+random.derive(key, label) → Key                 # a key for each draw: random.derive(key, i); one key gives one number, however often you ask
+random.uniformI64(key, lower, upper) → I64      # without upper: uniformI64(key, 1, 7) is a die
+random.uniformF64(key) → F64                    # from 0 to below 1
+random.systemSeed() → Result Key RandomError    # another key at each start; uses random.system
 use std.regex
 regex.matches(text, pattern) → Bool             # regex.matches("a12", r"^[a-z][0-9]+$") ⇒ true
 regex.split(text, pattern) → Array String       # also regex.replace(text, pattern, new)
@@ -819,7 +832,7 @@ meters(1205) ⇒ "12.05"
 f"{1 + 1} of {[1, 2]}, {{x}}" ⇒ "2 of [1, 2], {x}"
 ```
 
-`parseI64` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `I64` of
+`I64.parse` accepts a sign and leading zeros; test with `digits` if your format does not. Keep decimals exact as an `I64` of
 hundredths, as in `meters` (for 0 or more), or in a type like `Money`. An f-string has no format after a colon. `check` warns if an `Option` or a `Result` stands in one: `f"{price}"`
 would show `Ok(5)`, and a `?` is missing. To join text write `f"{a}{b}"`; `+` adds.
 
